@@ -1183,7 +1183,10 @@ into env goes into the template's annotation `hpc.interlink.eu/secret-versions` 
 comma-separated), so a replaced Secret rolls a Deployment and replaces a Job at the next pass. While
 a Secret is missing, the version the live object carries is kept, so a running executor is not torn
 down. RBAC cannot restrict `get` to metadata; the code never reads data, and the tests count every
-typed Secret call. A missing Secret is still found from the executor Deployments the controller
+typed Secret call. In the same way, a hash of the data of the rendered ConfigMaps a pod template
+mounts or reads into env goes into its annotation `hpc.interlink.eu/config-hash`, so a change of
+the executor's rendered configuration alone rolls it too. A missing Secret is still found from the
+executor Deployments the controller
 created: when one is not available because a Secret it references is missing, it records that on
 the namespace, with an Event and the annotation `hpc.interlink.eu/<site>-executor: missing
 credentials`.

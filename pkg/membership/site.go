@@ -50,6 +50,12 @@ const (
 	// carries.
 	SecretVersionsAnnotation = labelPrefix + "secret-versions"
 
+	// ConfigHashAnnotation on a rendered pod template is a hash of the data of
+	// the rendered ConfigMaps the template mounts or reads into its
+	// environment, so that a change of the rendered configuration rolls a
+	// Deployment and replaces a Job, as a replaced Secret does.
+	ConfigHashAnnotation = labelPrefix + "config-hash"
+
 	// MissingCredentials is the value of the executor annotation when a Secret
 	// the executor references is missing.
 	MissingCredentials = "missing credentials"

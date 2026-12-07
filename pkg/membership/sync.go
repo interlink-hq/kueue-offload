@@ -612,6 +612,9 @@ func (r *Reconciler) applyExecutor(ctx context.Context, sc *v1alpha1.OffloadConf
 	if err := r.stampSecretVersions(ctx, objs, t.Namespace); err != nil {
 		return fmt.Errorf("executor objects of namespace %s: %w", t.Namespace, err)
 	}
+	if err := stampConfigHashes(objs); err != nil {
+		return fmt.Errorf("executor objects of namespace %s: %w", t.Namespace, err)
+	}
 	rendered := map[schema.GroupVersionKind][]fields.Selector{}
 	var kinds []schema.GroupVersionKind
 	for _, u := range objs {

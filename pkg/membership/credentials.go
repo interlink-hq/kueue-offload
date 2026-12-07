@@ -2,6 +2,9 @@ package membership
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
@@ -179,13 +182,12 @@ func (r *Reconciler) stampSecretVersions(ctx context.Context, objs []*unstructur
 		if path == nil {
 			continue
 		}
-		m, found, err := unstructured.NestedMap(u.Object, path...)
-		if err != nil || !found {
-			continue
+		pt, err := podTemplateOf(u, path)
+		if err != nil {
+			return err
 		}
-		pt := &corev1.PodTemplateSpec{}
-		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(m, pt); err != nil {
-			return fmt.Errorf("%s %s: %w", u.GetKind(), u.GetName(), err)
+		if pt == nil {
+			continue
 		}
 		var (
 			stamp []string
@@ -214,20 +216,85 @@ func (r *Reconciler) stampSecretVersions(ctx context.Context, objs []*unstructur
 		if len(stamp) == 0 {
 			continue
 		}
-		annPath := append(append([]string(nil), path...), "metadata", "annotations")
-		ann, _, err := unstructured.NestedStringMap(u.Object, annPath...)
-		if err != nil {
-			return fmt.Errorf("%s %s: %w", u.GetKind(), u.GetName(), err)
-		}
-		if ann == nil {
-			ann = map[string]string{}
-		}
-		ann[SecretVersionsAnnotation] = strings.Join(stamp, ",")
-		if err := unstructured.SetNestedStringMap(u.Object, ann, annPath...); err != nil {
+		if err := setTemplateAnnotation(u, path, SecretVersionsAnnotation, strings.Join(stamp, ",")); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// stampConfigHashes sets ConfigHashAnnotation on the pod templates of objs that
+// mount or read ConfigMaps rendered among objs: a hash of those ConfigMaps' names
+// and data. ConfigMaps rendered elsewhere are not hashed.
+func stampConfigHashes(objs []*unstructured.Unstructured) error {
+	rendered := map[string]*unstructured.Unstructured{}
+	for _, u := range objs {
+		if u.GroupVersionKind().GroupKind() == (schema.GroupKind{Kind: "ConfigMap"}) {
+			rendered[u.GetName()] = u
+		}
+	}
+	for _, u := range objs {
+		path := podTemplatePath(u.GroupVersionKind().GroupKind())
+		if path == nil || len(rendered) == 0 {
+			continue
+		}
+		pt, err := podTemplateOf(u, path)
+		if err != nil {
+			return err
+		}
+		if pt == nil {
+			continue
+		}
+		h := sha256.New()
+		hashed := false
+		for _, name := range configMapNames(&pt.Spec) {
+			cm, ok := rendered[name]
+			if !ok {
+				continue
+			}
+			// json.Marshal writes map keys sorted, so equal data hashes equal.
+			data, err := json.Marshal([]any{name, cm.Object["data"], cm.Object["binaryData"]})
+			if err != nil {
+				return fmt.Errorf("ConfigMap %s: %w", name, err)
+			}
+			h.Write(data)
+			hashed = true
+		}
+		if !hashed {
+			continue
+		}
+		if err := setTemplateAnnotation(u, path, ConfigHashAnnotation, hex.EncodeToString(h.Sum(nil))[:16]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// podTemplateOf is the pod template of u at path, nil when u has none.
+func podTemplateOf(u *unstructured.Unstructured, path []string) (*corev1.PodTemplateSpec, error) {
+	m, found, err := unstructured.NestedMap(u.Object, path...)
+	if err != nil || !found {
+		return nil, nil
+	}
+	pt := &corev1.PodTemplateSpec{}
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(m, pt); err != nil {
+		return nil, fmt.Errorf("%s %s: %w", u.GetKind(), u.GetName(), err)
+	}
+	return pt, nil
+}
+
+// setTemplateAnnotation sets the annotation key of u's pod template at path.
+func setTemplateAnnotation(u *unstructured.Unstructured, path []string, key, value string) error {
+	annPath := append(append([]string(nil), path...), "metadata", "annotations")
+	ann, _, err := unstructured.NestedStringMap(u.Object, annPath...)
+	if err != nil {
+		return fmt.Errorf("%s %s: %w", u.GetKind(), u.GetName(), err)
+	}
+	if ann == nil {
+		ann = map[string]string{}
+	}
+	ann[key] = value
+	return unstructured.SetNestedStringMap(u.Object, ann, annPath...)
 }
 
 // liveSecretVersions reads SecretVersionsAnnotation from the pod template of
@@ -284,20 +351,41 @@ func podTemplatePath(gk schema.GroupKind) []string {
 // secretNames lists, sorted, the Secrets a pod spec mounts (secret and
 // projected volumes) or reads into its containers' environment.
 func secretNames(spec *corev1.PodSpec) []string {
-	seen := map[string]bool{}
-	add := func(name string) {
+	secrets, _ := referencedNames(spec)
+	return secrets
+}
+
+// configMapNames lists, sorted, the ConfigMaps a pod spec mounts or reads into
+// its containers' environment.
+func configMapNames(spec *corev1.PodSpec) []string {
+	_, configMaps := referencedNames(spec)
+	return configMaps
+}
+
+// referencedNames lists, sorted, the Secrets and the ConfigMaps a pod spec
+// mounts (as volumes or projected sources) or reads into its containers'
+// environment.
+func referencedNames(spec *corev1.PodSpec) (secrets, configMaps []string) {
+	sec, cms := map[string]bool{}, map[string]bool{}
+	add := func(set map[string]bool, name string) {
 		if name != "" {
-			seen[name] = true
+			set[name] = true
 		}
 	}
 	for _, v := range spec.Volumes {
 		if v.Secret != nil {
-			add(v.Secret.SecretName)
+			add(sec, v.Secret.SecretName)
+		}
+		if v.ConfigMap != nil {
+			add(cms, v.ConfigMap.Name)
 		}
 		if v.Projected != nil {
 			for _, src := range v.Projected.Sources {
 				if src.Secret != nil {
-					add(src.Secret.Name)
+					add(sec, src.Secret.Name)
+				}
+				if src.ConfigMap != nil {
+					add(cms, src.ConfigMap.Name)
 				}
 			}
 		}
@@ -305,17 +393,27 @@ func secretNames(spec *corev1.PodSpec) []string {
 	for _, c := range append(append([]corev1.Container{}, spec.InitContainers...), spec.Containers...) {
 		for _, ef := range c.EnvFrom {
 			if ef.SecretRef != nil {
-				add(ef.SecretRef.Name)
+				add(sec, ef.SecretRef.Name)
+			}
+			if ef.ConfigMapRef != nil {
+				add(cms, ef.ConfigMapRef.Name)
 			}
 		}
 		for _, e := range c.Env {
 			if e.ValueFrom != nil && e.ValueFrom.SecretKeyRef != nil {
-				add(e.ValueFrom.SecretKeyRef.Name)
+				add(sec, e.ValueFrom.SecretKeyRef.Name)
+			}
+			if e.ValueFrom != nil && e.ValueFrom.ConfigMapKeyRef != nil {
+				add(cms, e.ValueFrom.ConfigMapKeyRef.Name)
 			}
 		}
 	}
-	out := make([]string, 0, len(seen))
-	for name := range seen {
+	return sortedSet(sec), sortedSet(cms)
+}
+
+func sortedSet(set map[string]bool) []string {
+	out := make([]string, 0, len(set))
+	for name := range set {
 		out = append(out, name)
 	}
 	sort.Strings(out)
