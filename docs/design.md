@@ -66,8 +66,7 @@ Kueue holds `podSetUpdates` immutable while the check stays `Ready` (its Workloa
 node: the controller binds the pods to it, the node shows on each the state of its member, and
 owners end from their pods ([Owners](#owners), [Virtual node](#virtual-node)).
 
-Admitting at submit instead would make every retry and start-estimate deferral before the start
-evict an admitted Workload, and Kueue deletes the pods of an evicted plain-pod Workload (`Stop` of
+Admitting at submit instead would make every retry before the start evict an admitted Workload, and Kueue deletes the pods of an evicted plain-pod Workload (`Stop` of
 its pod integration): a notebook or a pipeline step would be killed instead of requeued. Admitting
 at the start keeps every path before it as it is, for every kind; the cost is that the pods appear
 only when the job starts. Kueue counts a Workload's `maximumExecutionTimeSeconds` from admission,
@@ -87,39 +86,6 @@ QOS took one job per user.
 
 An executor that stops answering is noticed by its heartbeat ([Executor health](#executor-heartbeat)).
 
-### Start estimate
-
-By default the executor submits an attempt at once and the job waits in the site's queue; the
-quota stays reserved meanwhile. On a plugin that lists the capability `estimate`, the executor asks the API server's `/estimate`,
-before it creates anything of an attempt, when the site would start a job of the Workload's shape
-([backends.md](backends.md) 3.1). It records the answer in the request's `status.estimate`
-(`probeTime`, `nodes`, and `startTime`, or `reason` and `message` when the site gave none) and
-submits nothing on that pass; on the next pass, a `pollInterval` later, it submits if the check is
-still `Pending` (or `Ready`, for an attempt retried in place). A 502 whose text names a submit limit
-(`QOSMaxSubmitJob...`, `AssocMaxSubmitJob...`, `MaxSubmitJobLimit`) is recorded without `startTime`,
-with the limit's name as `reason`. Any other failure, unreadable capabilities included, is logged
-and the job goes without an estimate. The executor stops asking once the attempt's stage-in started
-or its job was submitted.
-
-While no job is submitted, the controller shows the estimate in the check message: `Slurm expects
-to start N node(s) at <UTC>`. With the OffloadConfig's `maxStartDelay` set, when `startTime -
-probeTime` is above `maxStartDelay` or there is no `startTime`, it deletes the attempt's request and
-deactivates the Workload (`spec.active: false`) for `deferInterval` (default 30s), recording when
-in the annotation `offload.interlink.eu/deferred-until`. Every deferral waits the same
-`deferInterval`, never the `retryStrategy` backoff: it waits for the site and is not a failure, so
-a job queued behind another starts soon after the site frees a slot. Kueue evicts a
-deactivated Workload at once, which releases the quota, so that a job the site would keep waiting
-does not hold the project's quota meanwhile. The check stays `Pending` with `..., in <s> s: Workload
-deactivated until <UTC>, quota released` (event `Deferred`). When that time comes the controller
-sets `spec.active` back and drops the annotation (event `Reactivated`), and Kueue queues the
-Workload again; a Workload deactivated without the annotation stays inactive. A `Retry` with
-`requeueAfterSeconds` would not do: Kueue 0.16.9 keeps the reservation until
-`status.requeueState.requeueAt` and evicts only then. These deferrals never reject the
-Workload: the next attempt's `spec.deferrals` is the previous one's plus one, and [Retries](#retries)
-count `attempt - 1 - deferrals` against `backoffLimitCount`. A submitted job, or an attempt whose
-stage-in started, is never deferred. Without `maxStartDelay` the estimate only shows in the
-message, and the attempt is submitted on the next pass.
-
 ### Retries
 
 A job is lost when the executor reports it `Evicted` (cancelled outside the executor, or a rank
@@ -136,13 +102,11 @@ provisioning check does:
    evicts the Workload, which releases the quota, and queues it again at once.
 4. At the next reservation the controller creates the next attempt's OffloadRequest.
 
-The retries spent are the attempt's number less one less the attempts the start estimate deferred,
-read from the request (`spec.attempt`, `spec.deferrals`; [Start estimate](#start-estimate)), not
+The retries spent are the attempt's number less one, read from the request (`spec.attempt`), not
 from Kueue's `retryCount`: Kueue drops the state of a check that covers only some flavors, its
 `retryCount` included, when it evicts the Workload. The deleted request keeps the controller's
 finalizer `offload.interlink.eu/attempt`, and with it the attempt number, until the next attempt
-exists or the Workload can have none (it went, finished or was deactivated, other than by a
-deferral). The next attempt is one past the newest request of the check, deleted ones included,
+exists or the Workload can have none (it went, finished or was deactivated). The next attempt is one past the newest request of the check, deleted ones included,
 and past Kueue's `retryCount` while the check state holds one; every new reservation after an
 eviction is an attempt, whatever evicted the Workload.
 
@@ -153,8 +117,7 @@ a plain pod, a pod group or a notebook's pod is retried in place: the check stay
 quota held, the controller deletes the request (the executor cancels the job), computes the delay
 as `UpdateAdmissionCheckRequeueState` does for that retry, records when in the Workload annotation
 `offload.interlink.eu/next-attempt-at`, and creates the next attempt once that time passed. The
-pods stay, `Pending` meanwhile. A start estimate defers such an attempt by `deferInterval` the same
-way, without deactivating the Workload.
+pods stay, `Pending` meanwhile.
 
 Once `backoffLimitCount` retries were spent the owner fails ([Owners](#owners)); 0 fails it at the
 first loss. The three limits are OffloadConfig's `retryStrategy`, which has
@@ -246,18 +209,17 @@ Per Workload, for each of its checks this controller serves:
 | Situation | Action |
 | --- | --- |
 | `Finished=True` | delete a live request whose job did not end (a RayJob that KubeRay completed, a pod group whose pods a user deleted), which cancels the job; an ended request stays until the Workload goes, and with it the job directory, so the logs stay readable |
-| no `QuotaReserved=True`, evicted or deactivated | delete the live requests ([Workload deletion](#workload-deletion)); a Workload a deferral deactivated is reactivated when its `offload.interlink.eu/deferred-until` time comes ([Start estimate](#start-estimate)) |
+| no `QuotaReserved=True`, evicted or deactivated | delete the live requests ([Workload deletion](#workload-deletion)) |
 | check `Retry` or `Rejected` | nothing (`Retry`: Kueue evicts next; `Rejected`: Kueue deactivates) |
 | check `Pending`, no OffloadConfig | nothing, requeue after a minute (the check is inactive) |
 | reserved, owner of an unsupported kind | check `Rejected` |
 | reserved, no live request | create the next attempt's OffloadRequest ([The OffloadRequest](#the-offloadrequest)); with the check `Ready`, an attempt retried in place, once its `offload.interlink.eu/next-attempt-at` passed ([Retries](#retries)). Refusals found while building it (account label, flavors, time limit) fail the owner ([Owners](#owners)) |
-| a live request | map its status, newest first in this order: `Accepted=False`: the owner fails with the condition's message ([Owners](#owners)); the job started or `Finished=True`: check `Ready` with `podSetUpdates` and the state in the message (`job N running on <node> since <start>`, `job N completed`, `job N failed: <message>`), and a Ray owner whose job ended is deactivated (its check stays `Pending` if it was, so that KubeRay makes no pods the deactivation would remove); `Evicted=True`: [Retries](#retries) (`job N cancelled: <message>`); no heartbeat for `executorLostTimeout`: [Retries](#retries); `QuotaReserved=True` for `maxQueueTime` without `Admitted`: [Retries](#retries); no job submitted and a `status.estimate` beyond `maxStartDelay`: Workload deactivated for `deferInterval`, check `Pending` ([Start estimate](#start-estimate)); otherwise `Pending` with the state in the message |
+| a live request | map its status, newest first in this order: `Accepted=False`: the owner fails with the condition's message ([Owners](#owners)); the job started or `Finished=True`: check `Ready` with `podSetUpdates` and the state in the message (`job N running on <node> since <start>`, `job N completed`, `job N failed: <message>`), and a Ray owner whose job ended is deactivated (its check stays `Pending` if it was, so that KubeRay makes no pods the deactivation would remove); `Evicted=True`: [Retries](#retries) (`job N cancelled: <message>`); no heartbeat for `executorLostTimeout`: [Retries](#retries); `QuotaReserved=True` for `maxQueueTime` without `Admitted`: [Retries](#retries); otherwise `Pending` with the state in the message |
 
 The check messages: `StagingOut`: `job N ended, staging out: <message>`; `Admitted`: `job N
 running on <node> since <start>`; `QuotaReserved`: `job N queued (<reason>): <message>`;
 `StagingIn`: `staging in: <message>`; a reason or message and no condition: `waiting to submit
-(<reason>): <message>`; a `status.estimate` and no job yet: `Slurm expects to start N node(s) at
-<UTC>`; `Accepted`: `accepted by the executor in namespace X`; nothing yet:
+(<reason>): <message>`; `Accepted`: `accepted by the executor in namespace X`; nothing yet:
 `waiting for the executor in namespace X`. With no heartbeat for twice `pollInterval` the message is
 `no executor answering in namespace X since <time>` instead. A live request is looked at again every
 `pollInterval`, and on every change of it.
@@ -277,8 +239,7 @@ site's limit is the backstop. At the flavor's limit, or when the start is seen m
 late (an executor down when the job starts), whichever comes first ends the job. A job past
 `interlink.eu/time-limit` alone ends `Failed` by the site's limit, as on the virtual kubelet: an
 owner whose controller waits for a final state (a Katib trial, a TrainJob) sets that annotation,
-not Kueue's label. The `/estimate` probe takes the flavor's `--time` when its flags carry one, the
-one the job gets. The request's
+not Kueue's label. The request's
 `spec.maximumExecutionTimeSeconds` carries that wall time:
 
 ```yaml
@@ -308,8 +269,7 @@ Check state writes are server-side apply patches of `status.admissionChecks` (a 
 happens only when the state or the message changed, and `lastTransitionTime` moves only with the
 state; a `Ready` write also carries the `podSetUpdates` ([The check goes Ready when the job
 starts](#the-check-goes-ready-when-the-job-starts)). Events on the Workload: `Submitted` for each
-attempt, `Running` when a job runs or moves node, `Completed`, `Failed`, `Retry`, `Deferred` and
-`Reactivated` ([Start estimate](#start-estimate)), `Rejected`, and `ExecutorUnreachable` when the
+attempt, `Running` when a job runs or moves node, `Completed`, `Failed`, `Retry`, `Rejected`, and `ExecutorUnreachable` when the
 heartbeat stops.
 
 ## The OffloadWorker
@@ -368,7 +328,6 @@ spec:
     secretRefs: [hf-token]
     configMapRefs: [train-config]
   maximumExecutionTimeSeconds: 14400   # the job's wall time (Offload controller behaviour)
-  deferrals: 0                 # earlier attempts the start estimate deferred
   priority: 100
 ```
 
@@ -410,7 +369,6 @@ The executor of the namespace whose site is `spec.site` takes a request by addin
 | `jobID`, `nodeName`, `nodes`, `socketDir`, `startTime`, `completionTime` | as the plugin's `/status` reports them; for independent pods `jobID` lists every rank's job, comma-separated, or the first and the last past eight; `nodeName` is the head rank's node, the one the shadow tunnels to |
 | `ranks[]` | `rank`, `podUID` (empty for a rank of independent pods that waits for the site), `jobID` (for independent pods the one `/create` named), `nodeName` (the member's compute node), `state` (`queued`, `running`, `completed`, `failed`), `exitCode`, `containers` and `initContainers` (`corev1.ContainerStatus` as the plugin reports them); what the rank's pod on the virtual node shows ([Virtual node](#virtual-node)) |
 | `shadow` | while the job tunnels: `deployment`, `service` of the shadow; `podIP` and `ready` (its `Ready` condition) of its pod, a ready one if there is one, pods being deleted left out; rank 0's pod on the virtual node takes that IP |
-| `estimate` | the site's start estimate asked before the attempt was submitted: `probeTime`, `nodes`, `startTime`, or `reason` and `message` when the site gave none ([Start estimate](#start-estimate)) |
 
 When a request is deleted, the executor cancels its job unless it ended (`/delete` for every
 member the plugin has, which also removes its files), deletes the shadow objects and the stage-in
@@ -566,8 +524,7 @@ which changes nothing.
    except deleting an ended job's shadow once.
 4. No job yet: read the request again from the API server, check its shape, its sizing and
    flags, its Workload and the earlier attempts (refuse, or wait with the reason in the status),
-   set `Accepted=True`, and submit, staging in first; on a plugin that lists `estimate`, ask the
-   start estimate once first ([Start estimate](#start-estimate)) and submit on a later pass.
+   set `Accepted=True`, and submit, staging in first.
 5. A submitted job: create the ranks of independent pods that wait for the site (after reading
    the request again), read the job's state through `/status`, ensure the shadow, run the
    stage-out, and write the status with the heartbeat, or without one when the API server or the

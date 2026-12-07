@@ -59,44 +59,19 @@ type OffloadConfigSpec struct {
 	// +optional
 	MaxQueueTime *metav1.Duration `json:"maxQueueTime,omitempty"`
 
-	// maxStartDelay is how far ahead the site may expect to start a job when
-	// asked. Before it submits an attempt, the executor of a site that answers
-	// estimates records in the OffloadRequest's status.estimate when the job
-	// would start. A start further away than this from when it asked, or no start
-	// time at all (the site takes no further job of the user now), deactivates
-	// the Workload (spec.active false) before the job is submitted, for
-	// deferInterval: Kueue evicts it at once and releases the quota, so that a
-	// job the site would keep waiting does not hold the project's quota
-	// meanwhile, and the controller reactivates it when deferInterval is over,
-	// which queues it again and asks the site again. The check stays Pending with the estimate and the time
-	// (event Deferred). These deferrals never reject the Workload: the
-	// OffloadRequest's deferrals counts them apart from the retryStrategy's
-	// retries. Unset: no limit, and the estimate only shows in the check message.
-	// +optional
-	MaxStartDelay *metav1.Duration `json:"maxStartDelay,omitempty"`
-
 	// nodeLabels are more labels of the site's virtual node, for the cluster's
 	// own conventions, such as the label its DaemonSets keep off virtual nodes by.
 	// They never replace a label the controller sets on the node.
 	// +optional
 	NodeLabels map[string]string `json:"nodeLabels,omitempty"`
 
-	// deferInterval is how long a Workload that maxStartDelay deferred stays
-	// deactivated before the site is asked again, the same after every deferral:
-	// a deferral waits for the site and is not a failure, so it does not back off
-	// as retryStrategy does, and a job queued behind another starts soon after
-	// the site frees a slot. Default 30s.
-	// +optional
-	DeferInterval *metav1.Duration `json:"deferInterval,omitempty"`
-
 	// retryStrategy bounds the new attempts after a job is lost: cancelled on
 	// the site, behind an executor without a heartbeat for executorLostTimeout,
 	// or queued for longer than maxQueueTime. Each loss sets the check to Retry
 	// with requeueAfterSeconds from Kueue's backoff, backoffBaseSeconds doubled
 	// per retry up to backoffMaxSeconds, and Kueue requeues the Workload after
-	// that delay. The retries are counted by the OffloadRequest's attempt less
-	// its deferrals; once backoffLimitCount retries were spent the check is
-	// Rejected, and 0 rejects
+	// that delay. The retries are counted by the OffloadRequest's attempt; once
+	// backoffLimitCount retries were spent the check is Rejected, and 0 rejects
 	// at the first loss. A job that ran and failed is not retried, and a submit
 	// the executor refuses for now (a submit limit, an unreachable site) keeps
 	// the check Pending with the quota. The type and its defaults are

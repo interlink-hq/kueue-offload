@@ -195,7 +195,7 @@ PingResponse gains a `capabilities` field, a list of strings. A plugin returns i
 which is `/status` with an empty list (slurm `pkg/slurm/Status.go:110`, htc `handles.py:1843`).
 `/pinglink` streams that answer unchanged (il `api/ping.go:54`). The executor asks at start and
 then every few minutes, and at the submit of a gang that comes before the first answer
-(`pkg/executor/capabilities.go:62`, `:79`); a missing field means no capabilities. Go's JSON
+(`ping` and `pluginCapabilities` in `pkg/executor/capabilities.go`); a missing field means no capabilities. Go's JSON
 decoder ignores unknown fields, so older virtual kubelets are not affected. Upstream this is one
 field in `pkg/interlink/types.go`. Until it lands, the executor and the plugin decode their own
 copy of the type; the Slurm plugin already carries one (slurm `pkg/slurm/types.go:302-309`).
@@ -203,19 +203,6 @@ copy of the type; the Slurm plugin already carries one (slurm `pkg/slurm/types.g
 | Capability | Route | What the executor does with it |
 | --- | --- | --- |
 | `pod-group-create` | `POST /createPodGroup` | a pod group as one job, in one call (3.2) |
-| `estimate` | `POST /estimate` | asks, before an attempt's first create, when the site would start the job (`design.md`, "Start estimate") |
-
-`/estimate` takes `{"nodes": N, "gpusPerNode": M, "cpusPerNode": C, "time": "HH:MM:SS", "flags":
-"..."}`: one node per member of a pod group, else 1; the most GPUs and CPUs any PodSet asks for
-(the site's `Resources.GPUResource` and its aliases, else any `<vendor>/gpu` resource); the wall
-time rounded up to minutes; the head member's `slurm-job.vk.io/flags`, the flavor's included. The
-API server refuses `nodes` below 1 itself with 400 and forwards the body unchanged otherwise. A
-plugin answers 200 with `{"start": "<RFC 3339>", "raw": "<its scheduler's text>"}`, or an error
-with its own status code, which the API server relays: 400 for a malformed request, 502 when the
-scheduler gives no start time (a per-user submit limit among them), 404 from a plugin without the
-route. A plugin that does not list `estimate` gets no call: the executor submits at once and the
-job waits in the site's queue. The estimate matters only to an OffloadConfig that sets
-`maxStartDelay`.
 
 ### 3.2 `pod-group-create`: a pod group in one call
 

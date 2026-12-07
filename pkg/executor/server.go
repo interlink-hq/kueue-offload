@@ -364,9 +364,7 @@ func (d *Executor) submitRequest(q *v1alpha1.OffloadRequest) jobRequest {
 
 // submit runs the workload of q, staging it in first, and records the job in
 // q's status: its ID and every rank, a rank without a podUID waiting for the
-// site to take it. On a plugin that answers estimates, the first call of an
-// attempt records the site's start estimate instead and submits nothing
-// (estimate). The caller writes the status.
+// site to take it. The caller writes the status.
 func (d *Executor) submit(ctx context.Context, q *v1alpha1.OffloadRequest) *refusal {
 	// A caller that gives up does not stop a submit halfway.
 	ctx = context.WithoutCancel(ctx)
@@ -384,9 +382,6 @@ func (d *Executor) submit(ctx context.Context, q *v1alpha1.OffloadRequest) *refu
 		if refs[p], aerr = d.fetchRefs(ctx, req.Namespace, ps); aerr != nil {
 			return aerr
 		}
-	}
-	if d.estimate(ctx, q, req) {
-		return nil
 	}
 	if aerr := d.stageIn(ctx, q, req); aerr != nil {
 		return aerr
@@ -459,97 +454,6 @@ func (d *Executor) submit(ctx context.Context, q *v1alpha1.OffloadRequest) *refu
 	setCondition(q, v1alpha1.OffloadRequestAdmitted, metav1.ConditionFalse, reasonQueued, "")
 	log.L.Infof("executor: request %s/%s submitted as job %s (%d member(s), %d waiting for the site)", q.Namespace, q.Name, jobID, count, pending)
 	return nil
-}
-
-// submitLimitPattern finds, in a site's refusal to estimate a job, a limit on
-// the jobs a user or account may have submitted at once, in Slurm's names
-// (QOSMaxSubmitJobPerUserLimit, AssocMaxSubmitJobLimit): the site takes the job
-// once one of those ended.
-var submitLimitPattern = regexp.MustCompile(`(QOS|Assoc)MaxSubmitJob[A-Za-z]*|MaxSubmitJobs?Limit`)
-
-// estimate asks the site when it would start the job of req, on a plugin that
-// lists capability estimate, until it answers or something of the attempt is
-// created: its stage-in started or its job submitted. It records the answer in
-// q's status: the start time, or that the site gives none while a submit limit
-// holds. It then reports true, and the submit waits for the next poll: in
-// between, the offload controller gives the attempt up when the start is
-// further away than its OffloadConfig's maxStartDelay. Any other failure to
-// answer, an API server without /estimate included, is logged, and the job goes
-// without an estimate.
-func (d *Executor) estimate(ctx context.Context, q *v1alpha1.OffloadRequest, req jobRequest) bool {
-	staging := meta.FindStatusCondition(q.Status.Conditions, v1alpha1.OffloadRequestStagingIn) != nil
-	if q.Status.Estimate != nil || staging || !d.estimates(ctx) {
-		return false
-	}
-	shape := estimateShape(req, d.Config.Sites[req.Site].Resources, q.Spec.MaximumExecutionTimeSeconds)
-	e := &v1alpha1.StartEstimate{ProbeTime: metav1.Now().Rfc3339Copy(), Nodes: int32(shape.Nodes)}
-	answer, err := d.InterLink.Estimate(ctx, req.WorkloadUID, shape)
-	var pe *PluginError
-	switch {
-	case err == nil && !answer.Start.IsZero():
-		start := metav1.NewTime(answer.Start).Rfc3339Copy()
-		e.StartTime = &start
-		log.L.Infof("executor: request %s/%s: the site expects to start %d node(s) at %s", q.Namespace, q.Name, shape.Nodes, start.UTC().Format(time.RFC3339))
-	case errors.As(err, &pe) && submitLimitPattern.MatchString(pe.Message):
-		e.Reason, e.Message = submitLimitPattern.FindString(pe.Message), pe.Message
-		log.L.Infof("executor: request %s/%s: the site gives no start time (%s)", q.Namespace, q.Name, e.Reason)
-	default:
-		if err == nil {
-			err = errors.New("the answer has no start time")
-		}
-		log.L.Warningf("executor: request %s/%s goes without a start estimate: %v", q.Namespace, q.Name, err)
-		return false
-	}
-	q.Status.Estimate = e
-	q.Status.Reason, q.Status.Message = "", ""
-	return true
-}
-
-// timeFlag finds sbatch's own time option in scheduler flags.
-var timeFlag = regexp.MustCompile(`(^|\s)(--time[= ]|-t ?[0-9])`)
-
-// estimateShape is the job of req as /estimate takes it: one node per member of
-// a pod group, else the one node of its first job; the most GPUs and CPUs a
-// PodSet's member asks for; the head member's scheduler flags, its flavor's
-// included; and, when those flags carry no --time of their own (the one the job
-// gets), the wall time in whole minutes.
-func estimateShape(req jobRequest, res *SiteResources, wallSeconds *int32) EstimateRequest {
-	shape := EstimateRequest{Nodes: 1}
-	if podGroup(req) {
-		shape.Nodes = workloadMembers(req)
-	}
-	for _, ps := range req.PodSets {
-		shape.GPUsPerNode = max(shape.GPUsPerNode, int(siteGPUs(ps.Template.Spec, res)))
-		if cpu, set := templateCPU(ps.Template.Spec); set {
-			shape.CPUsPerNode = max(shape.CPUsPerNode, int(cpu.Value()))
-		}
-	}
-	shape.Flags = buildMember(req, 0).Annotations[SlurmFlagsAnnotation]
-	if wallSeconds != nil && *wallSeconds > 0 && !timeFlag.MatchString(shape.Flags) {
-		minutes := (*wallSeconds + 59) / 60
-		shape.Time = fmt.Sprintf("%02d:%02d:00", minutes/60, minutes%60)
-	}
-	return shape
-}
-
-// siteGPUs is the GPUs a template asks for: under the site's GPUResource or its
-// aliases with Resources, else under any <vendor>/gpu resource, as the Slurm
-// plugin counts nvidia.com/gpu and amd.com/gpu.
-func siteGPUs(spec v1.PodSpec, res *SiteResources) int64 {
-	if res != nil {
-		return templateGPUs(spec, res)
-	}
-	var n int64
-	for _, c := range spec.Containers {
-		r := c.Resources.DeepCopy()
-		requestsAsLimits(r)
-		for name, q := range r.Limits {
-			if strings.HasSuffix(string(name), "/gpu") {
-				n += q.Value()
-			}
-		}
-	}
-	return n
 }
 
 // memberCreate builds rank i of the workload and its /create request.
