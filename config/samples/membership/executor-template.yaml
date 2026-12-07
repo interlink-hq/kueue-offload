@@ -63,7 +63,7 @@ data:
             AllowedAccounts: {{ toJson .Accounts }}
         Shadow:
           Enabled: true
-          Image: ghcr.io/interlink-hq/interlink/ssh-tunnel:0.6.3-pre2
+          Image: ghcr.io/interlink-hq/interlink/ssh-tunnel:0.6.4-pre2
           LoginHost: login.hpc-a.example.org
           User: {{ .HPCUser }}
           Port: 22
@@ -116,13 +116,13 @@ data:
             volumeMounts:
             - {name: config, mountPath: /etc/kueue-offload/executor.yaml, subPath: executor.yaml, readOnly: true}
           - name: interlink
-            image: ghcr.io/interlink-hq/interlink/interlink:0.6.3-pre2
+            image: ghcr.io/interlink-hq/interlink/interlink:0.6.4-pre2
             env:
             - {name: INTERLINKCONFIGPATH, value: /etc/interlink/InterLinkConfig.yaml}
             volumeMounts:
             - {name: config, mountPath: /etc/interlink/InterLinkConfig.yaml, subPath: InterLinkConfig.yaml, readOnly: true}
           - name: plugin
-            image: ghcr.io/interlink-hq/interlink-slurm-plugin:0.6.3-pre2
+            image: ghcr.io/interlink-hq/interlink-sidecar-slurm/interlink-sidecar-slurm:0.6.4-pre2
             env:
             - {name: SLURMCONFIGPATH, value: /etc/interlink/SlurmConfig.yaml}
             # The ssh shims read the site from the environment.

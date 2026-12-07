@@ -108,19 +108,9 @@ func (c *InterLink) Create(ctx context.Context, session string, req commonIL.Pod
 	return out, err
 }
 
-// PodGroupCreateRequests is the body of /createPodGroup: the pods of one pod
-// group in rank order, each as /create takes it, since projected and downward
-// API files differ from rank to rank. It is a copy of interLink's type until
-// interLink has it (backends.md 3.3).
-type PodGroupCreateRequests struct {
-	// GroupUID is the Workload UID, the members' pod group name.
-	GroupUID string                       `json:"groupUID"`
-	Pods     []commonIL.PodCreateRequests `json:"pods"`
-}
-
 // CreatePodGroup sends the pods of a pod group in one call. The plugin submits
 // them as one job and answers one CreateStruct per pod, in request order.
-func (c *InterLink) CreatePodGroup(ctx context.Context, session string, req PodGroupCreateRequests) ([]commonIL.CreateStruct, error) {
+func (c *InterLink) CreatePodGroup(ctx context.Context, session string, req commonIL.PodGroupCreateRequests) ([]commonIL.CreateStruct, error) {
 	var out []commonIL.CreateStruct
 	err := c.call(ctx, http.MethodPost, "/createPodGroup", session, req, &out)
 	return out, err

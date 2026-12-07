@@ -4,7 +4,7 @@ GO ?= go
 CONTROLLER_GEN ?= $(shell command -v controller-gen 2>/dev/null || echo $(HOME)/go/bin/controller-gen)
 # The executor's tests run an interLink API server built from INTERLINK_SRC; unset,
 # it is this release of interlink-hq/interLink, cloned once into .cache.
-INTERLINK_VERSION ?= 0.6.3
+INTERLINK_VERSION ?= 0.6.4-pre2
 INTERLINK_CACHE := .cache/interLink-$(INTERLINK_VERSION)
 
 .PHONY: all build test generate manifests vet docker-build interlink-src

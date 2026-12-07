@@ -75,7 +75,7 @@ site offers no exec.
 
 ```
 make test                          # unit tests; the executor's run an interLink API server built
-                                   # from INTERLINK_SRC (default: interLink 0.6.3, cloned into .cache)
+                                   # from INTERLINK_SRC (default: interLink 0.6.4-pre2, cloned into .cache)
 make docker-build IMG=<image>      # /offload-controller, /membership and /executor in one image
 kubectl apply --server-side -k config/default     # CRDs, RBAC, who may write an OffloadRequest,
                                                   # the offload controller

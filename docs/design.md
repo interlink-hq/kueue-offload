@@ -612,7 +612,7 @@ Sites:
       Flavors: [default]
 Shadow:
   Enabled: true            # shadows for jobs that expose ports or tunnel back
-  Image: ghcr.io/interlink-hq/interlink/ssh-tunnel:0.6.3-pre2
+  Image: ghcr.io/interlink-hq/interlink/ssh-tunnel:0.6.4-pre2
   LoginHost: login.hpc-a.example.org   # empty: no shadows; ports and reverse forwards refused
   User: alice
   Port: 22                 # 0: 22

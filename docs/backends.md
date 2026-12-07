@@ -20,16 +20,16 @@ ba9f7e85. `htc` is interlink-htcondor-plugin at 5f9ecdb. Kueue paths follow `kue
 - Queue, account and wall time reach the plugin as annotations that OffloadConfig defines per
   flavor. The executor holds no Slurm flags.
 - A plugin lists `pod-group` in its ping answer when it runs N `/create` calls that share Kueue's
-  pod group label as one allocation. For the Slurm plugin this is in the open drafts
-  https://github.com/interlink-hq/interlink-slurm-plugin/pull/174 and
-  https://github.com/interlink-hq/interlink-slurm-plugin/pull/173. On a plugin without it, a
+  pod group label as one allocation. The Slurm plugin has it since 0.6.4-pre2
+  (https://github.com/interlink-hq/interlink-slurm-plugin/pull/174 and
+  https://github.com/interlink-hq/interlink-slurm-plugin/pull/173). On a plugin without it, a
   gang is refused, and a Workload marked `independent-pods` runs as one job per pod.
 - `/create` answers 503 for a transient refusal (submit limit, scheduler down) and 4xx for a
   permanent one.
 - A plugin that also lists `pod-group-create` gets a pod group in one `POST /createPodGroup` and
   submits it as one job without buffering. The executor uses it when listed and keeps per-pod
-  `/create` otherwise, and when an API server without the route answers 404; the route is an
-  upstream interLink proposal.
+  `/create` otherwise, and when an API server without the route answers 404; the route is in
+  interLink since 0.6.4-pre2.
 
 ## 1. Components
 
@@ -169,10 +169,9 @@ each PodSet, so `kubectl get offloadrequest -o yaml` shows the exact flags sent.
 
 - `/create` has taken a single object since interLink 0.3.0 (commit f0754cbd). The list body
   belongs to `/status`. The HTCondor plugin records the change (htc `handles.py:1462`).
-- `nodeName` is upstream (`types.go:46-50`). `socketDir`, which the reverse tunnel needs, exists
-  only in the interLink fork that the Slurm plugin branch replaces interLink with (slurm
-  `go.mod:72`). The API server re-encodes statuses from its own PodStatus type
-  (`api/status.go:106-131`), so it must be built from an interLink that has the field.
+- `nodeName` and `socketDir`, which the reverse tunnel needs, are upstream (`types.go:46-54`,
+  interLink 0.6.4-pre2). The API server re-encodes statuses from its own PodStatus type
+  (`api/status.go:106-131`), so it must be 0.6.4-pre2 or later for `socketDir` to pass.
 - Errors. The API server forwards the plugin's status code (`api/handler.go:145`), but replaces
   the body with HTML-escaped text that wraps it (`:170-176`) and forwards no headers. Only the
   status code is a reliable signal.
@@ -267,9 +266,9 @@ pod in request order, every `PodJID` the group's job ID; 400 for a bad request o
 refusal and 503 for a transient one, as `/create` (3.4). Status, logs and delete stay per pod, so
 the shadow and the log relay do not change.
 
-- interLink: the types and the route are an open upstream pull request,
-  https://github.com/interlink-hq/interLink/pull/606. Until it lands, the executor carries its
-  own copy of the type (`pkg/executor/interlink.go`, `PodGroupCreateRequests`).
+- interLink: the types and the route are upstream since 0.6.4-pre2
+  (https://github.com/interlink-hq/interLink/pull/606); the executor uses
+  `interlink.PodGroupCreateRequests`.
 - Slurm plugin: the handler renders each pod as `/create` does and submits the group as the one
   `sbatch --nodes=N` job of the gang path, with no buffer and no timeout sweep. A retried call
   whose pods already share a job gets that job again. It lists `pod-group-create`.
@@ -505,7 +504,7 @@ project. "Slurm e2e" below means that set of tests.
    plugin in the tenant pod. The plugin loses `executor*.go`, `pkg/shadow` and
    `Executor.Enabled`. Test: the moved unit tests; Slurm e2e.
 5. **The API server goes in front.** A stock interLink API server container sits between the
-   executor and the plugin; it is built with `PodStatus.SocketDir` until upstream has the field.
+   executor and the plugin, interLink 0.6.4-pre2 or later for `PodStatus.SocketDir`.
    The executor sends PodCreateRequests and pod phases, and `retrievedPodData`'s per-container
    split goes. Test: the fake plugin through a real API server (section 6, test 2); Slurm e2e.
 6. **Capabilities and shapes.** The executor reads the capabilities and applies the shape table
@@ -523,6 +522,6 @@ project. "Slurm e2e" below means that set of tests.
    or in the mini container. Open an upstream issue for identity forwarding and per-caller scoping
    (section 4).
 10. **`pod-group-create`.** Done: the Slurm plugin's `/createPodGroup` and the executor's choice by
-    capability (3.3). The API server route is an open upstream interLink pull request,
-    https://github.com/interlink-hq/interLink/pull/606. Test: executor tests against the fake plugin, with and without the
+    capability (3.3). The API server route is in interLink 0.6.4-pre2
+    (https://github.com/interlink-hq/interLink/pull/606). Test: executor tests against the fake plugin, with and without the
     capability; plugin unit tests.

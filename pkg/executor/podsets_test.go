@@ -245,41 +245,6 @@ func TestPodGroupInOneCreatePodGroup(t *testing.T) {
 	}
 }
 
-// The plugin's ping answer reaches the executor through any API server, so a
-// plugin that lists pod-group-create can sit behind one without /createPodGroup.
-// That one answers 404 and submits nothing: the members go to /create one by one,
-// as for a plugin without the capability.
-func TestPodGroupWithoutCreatePodGroupRoute(t *testing.T) {
-	e := newExecutorEnv(t)
-	if hasCreatePodGroup(t, e.d.InterLink.URL) {
-		t.Skip("the interLink API server has /createPodGroup")
-	}
-	e.d.InterLink.HTTP = &http.Client{}
-	e.listPodGroupCreate()
-	q := e.submit(twoPodSetRequest(1, 2))
-	if q.Status.JobID != executorJobID || len(q.Status.Ranks) != 3 {
-		t.Fatalf("jobID %q, ranks %+v", q.Status.JobID, q.Status.Ranks)
-	}
-	for i, r := range q.Status.Ranks {
-		if r.PodUID != memberUID(executorWorkload, i) || r.JobID != "" || r.State != v1alpha1.RankQueued {
-			t.Errorf("rank %d: %+v", i, r)
-		}
-	}
-	if n := len(e.plugin.podGroupCalls()); n != 0 {
-		t.Fatalf("%d /createPodGroup calls reached the plugin", n)
-	}
-	var uids []string
-	for _, pod := range e.plugin.createdPods() {
-		uids = append(uids, string(pod.UID))
-	}
-	if !slices.Equal(uids, memberUIDs(3)) {
-		t.Fatalf("/create for %v, want every member in rank order", uids)
-	}
-	if got := e.plugin.deletedUIDs(); len(got) != 0 {
-		t.Fatalf("deleted %v after the 404", got)
-	}
-}
-
 // A refused /createPodGroup deletes every member, as a refused /create does: a 503
 // leaves the request waiting and submits it again at the next poll, a 400 refuses
 // it.

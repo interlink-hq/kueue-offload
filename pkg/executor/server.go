@@ -600,7 +600,7 @@ func (d *Executor) memberCreate(req jobRequest, refs []podRefs, reverse *shadow.
 // pod-group-create, but the API server in front of it has no such route and
 // submitted nothing, so the members go to /create one by one.
 func (d *Executor) createPodGroup(ctx context.Context, req jobRequest, members []*v1.Pod, creates []commonIL.PodCreateRequests) (string, *refusal) {
-	res, err := d.InterLink.CreatePodGroup(ctx, req.WorkloadUID, PodGroupCreateRequests{GroupUID: req.WorkloadUID, Pods: creates})
+	res, err := d.InterLink.CreatePodGroup(ctx, req.WorkloadUID, commonIL.PodGroupCreateRequests{GroupUID: req.WorkloadUID, Pods: creates})
 	if pluginCode(err) == http.StatusNotFound {
 		log.L.Warning("executor: workload ", req.WorkloadUID, ": the interLink API server has no /createPodGroup, the members go to /create")
 		return "", nil
