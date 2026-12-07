@@ -360,6 +360,16 @@ func TestPodStatusShadow(t *testing.T) {
 	if ok, msg := readyOf(podStatus(testPod("train-0", "0"), testWorkload(), q, 0, testHostIP, t2)); !ok {
 		t.Errorf("rank 0 not ready with the shadow ready: %s", msg)
 	}
+
+	// The executor shows a shadow it has not made yet as not ready; one ready
+	// without an IP gives Services no endpoint, so neither is Ready.
+	for _, sh := range []v1alpha1.ShadowReference{{}, {Deployment: "shadow-x", Ready: true}} {
+		q.Status.Shadow = &sh
+		st := podStatus(testPod("train-0", "0"), testWorkload(), q, 0, testHostIP, t2)
+		if ok, msg := readyOf(st); ok || !strings.Contains(msg, "shadow") || st.PodIP != "" {
+			t.Errorf("shadow %+v: rank 0 ready %v (%s), IP %q", sh, ok, msg, st.PodIP)
+		}
+	}
 }
 
 // A pod shown running goes back to pending when its attempt is given up and

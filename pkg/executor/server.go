@@ -922,7 +922,15 @@ func (d *Executor) syncShadow(ctx context.Context, q *v1alpha1.OffloadRequest, r
 		d.mu.Unlock()
 		return
 	}
-	if st.State != jobRunning || st.NodeName == "" {
+	if st.State != jobRunning {
+		return
+	}
+	// A running job whose shadow is not there yet shows one that is not ready,
+	// so that rank 0's pod is not Ready before the shadow serves it.
+	if q.Status.Shadow == nil {
+		q.Status.Shadow = &v1alpha1.ShadowReference{}
+	}
+	if st.NodeName == "" {
 		return
 	}
 	reverse, aerr := d.reverseTunnel(req)
@@ -930,6 +938,7 @@ func (d *Executor) syncShadow(ctx context.Context, q *v1alpha1.OffloadRequest, r
 		log.L.Warning("executor: shadow of workload ", req.WorkloadUID, " without its reverse tunnel: ", aerr.msg)
 	}
 	if reverse == nil && !shadow.ForwardsPorts(ps.Template) {
+		q.Status.Shadow = nil
 		return
 	}
 	spec := ShadowSpec{

@@ -226,7 +226,7 @@ func runningStatus(st *corev1.PodStatus, pod *corev1.Pod, q *v1alpha1.OffloadReq
 		notReady = jobOf(q) + " ended, staging out"
 	case r.State != v1alpha1.RankRunning:
 		notReady = fmt.Sprintf("rank %d of %s ended, the job runs on", rank, jobOf(q))
-	case rank == 0 && sh != nil && !sh.Ready:
+	case rank == 0 && sh != nil && (!sh.Ready || net.ParseIP(sh.PodIP) == nil):
 		notReady = "the shadow of " + jobOf(q) + " is not ready"
 	}
 	probed := map[string]bool{}

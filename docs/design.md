@@ -368,7 +368,7 @@ The executor of the namespace whose site is `spec.site` takes a request by addin
 | `reason`, `message` | what it is doing or waiting for: the first waiting container's reason and message of a queued job; for a submit refused for now (staging in, the plugin's 503, a cluster read that failed) why |
 | `jobID`, `nodeName`, `nodes`, `socketDir`, `startTime`, `completionTime` | as the plugin's `/status` reports them; for independent pods `jobID` lists every rank's job, comma-separated, or the first and the last past eight; `nodeName` is the head rank's node, the one the shadow tunnels to |
 | `ranks[]` | `rank`, `podUID` (empty for a rank of independent pods that waits for the site), `jobID` (for independent pods the one `/create` named), `nodeName` (the member's compute node), `state` (`queued`, `running`, `completed`, `failed`), `exitCode`, `containers` and `initContainers` (`corev1.ContainerStatus` as the plugin reports them); what the rank's pod on the virtual node shows ([Virtual node](#virtual-node)) |
-| `shadow` | while the job tunnels: `deployment`, `service` of the shadow; `podIP` and `ready` (its `Ready` condition) of its pod, a ready one if there is one, pods being deleted left out; rank 0's pod on the virtual node takes that IP |
+| `shadow` | while the job tunnels: `deployment`, `service` of the shadow; `podIP` and `ready` (its `Ready` condition) of its pod, a ready one if there is one, pods being deleted left out; rank 0's pod on the virtual node takes that IP. Set, empty and not ready, from the job's start until the shadow is made |
 
 When a request is deleted, the executor cancels its job unless it ended (`/delete` for every
 member the plugin has, which also removes its files), deletes the shadow objects and the stage-in
@@ -867,7 +867,7 @@ Here, as on the virtual kubelet:
 - Once the job started the pod is ungated and bound to the site's node, which reports it `Running`
   with the shadow's IP ([Virtual node](#virtual-node)). The Service selects the pod as on any
   cluster, so its endpoint is the shadow, which forwards the pod's ports.
-- The pod is `Ready` when the shadow is ready, the job is not staging out, and every container
+- The pod is `Ready` when the shadow is ready and has an IP, the job is not staging out, and every container
   with a `readinessProbe` in the request's template is ready in the rank's status: the site runs
   the probe in the job, for example a notebook's test of the socket its server listens on. The
   StatefulSet counts it ready, and the notebook controller copies `readyReplicas` to the Notebook.

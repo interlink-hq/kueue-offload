@@ -104,6 +104,13 @@ func TestWithShadowManager(t *testing.T) {
 		t.Fatalf("queued job got %d shadow Deployments", len(list.Items))
 	}
 
+	// Running before the plugin names the node: the shadow cannot be made yet,
+	// and the status says it is not ready, so that rank 0 is not Ready.
+	e.setStatus(0, "", runningContainer(executorCtn, time.Now()))
+	if q := e.poll(); state(q) != "running" || q.Status.Shadow == nil || q.Status.Shadow.Ready || q.Status.Shadow.Deployment != "" {
+		t.Fatalf("running without a node: state %s, shadow %+v", state(q), q.Status.Shadow)
+	}
+
 	e.setStatus(0, "node07", runningContainer(executorCtn, time.Now()))
 	q := e.poll()
 	st := q.Status
