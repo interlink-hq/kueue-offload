@@ -86,6 +86,10 @@ type ReverseForward struct {
 	ListenPort int32
 	Host       string
 	Port       int32
+	// Dial is what the shadow connects to. interLink's template names it apart
+	// from Host because its shadow runs in a namespace of its own; this shadow
+	// runs in the pod's namespace, where Host resolves as it is.
+	Dial string
 }
 
 // Target is the endpoint the shadow dials, host:port.
@@ -263,6 +267,7 @@ func parseReverseForward(spec string) (ReverseForward, error) {
 	if f.ListenPort < reversePrivilegedPortLimit {
 		return f, fmt.Errorf("%q: port %d is below %d, which an unprivileged sshd cannot bind on the compute node; use listen-port:host:port with a higher listen port", spec, f.ListenPort, reversePrivilegedPortLimit)
 	}
+	f.Dial = f.Host
 	return f, nil
 }
 

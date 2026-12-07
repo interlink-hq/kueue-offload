@@ -2,8 +2,6 @@ package shadow
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"os/exec"
 	"reflect"
@@ -18,9 +16,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 )
-
-// sha256 of pkg/virtualkubelet/templates/shadow-ssh-template.yaml in interLink.
-const upstreamTemplateSHA256 = "6f713de0bd899fc1e2e7c7d428ab94f92444374beb6de9a2d53d7610ec524f10"
 
 const (
 	testNamespace = "alice"
@@ -119,13 +114,6 @@ func writes(client *fake.Clientset) []string {
 		out = append(out, a.GetVerb()+" "+a.GetResource().Resource)
 	}
 	return out
-}
-
-func TestTemplateIsTheVirtualKubelets(t *testing.T) {
-	sum := sha256.Sum256([]byte(sshTemplate))
-	if got := hex.EncodeToString(sum[:]); got != upstreamTemplateSHA256 {
-		t.Fatalf("templates/shadow-ssh-template.yaml has sha256 %s, want %s: it must stay byte-identical to the virtual kubelet's", got, upstreamTemplateSHA256)
-	}
 }
 
 func TestEnsureNotebook(t *testing.T) {

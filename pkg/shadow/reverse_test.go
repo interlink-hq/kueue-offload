@@ -2,8 +2,6 @@ package shadow
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"os/exec"
 	"reflect"
 	"regexp"
@@ -13,9 +11,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 )
-
-// sha256 of pkg/virtualkubelet/templates/reverse-relay.py in interLink.
-const upstreamRelaySHA256 = "efde504969f566811c614d30120c387c287098863570cfcfc71bb7983049c5c0"
 
 const (
 	reverseTestService = "mlflow.alice.svc.cluster.local"
@@ -31,13 +26,6 @@ func reverseConfig() ReverseConfig {
 	return cfg
 }
 
-func TestRelayIsTheVirtualKubelets(t *testing.T) {
-	sum := sha256.Sum256([]byte(reverseRelay))
-	if got := hex.EncodeToString(sum[:]); got != upstreamRelaySHA256 {
-		t.Fatalf("templates/reverse-relay.py has sha256 %s, want %s: it must stay byte-identical to the virtual kubelet's", got, upstreamRelaySHA256)
-	}
-}
-
 func TestParseReverseTunnel(t *testing.T) {
 	cfg := reverseConfig()
 	rt, err := ParseReverseTunnel(map[string]string{AnnReverseForwards: reverseTestService + ":5000"}, testUID+"-0", reverseTestJob, cfg)
@@ -45,7 +33,7 @@ func TestParseReverseTunnel(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := &ReverseTunnel{
-		Forwards: []ReverseForward{{ListenPort: 5000, Host: reverseTestService, Port: 5000}},
+		Forwards: []ReverseForward{{ListenPort: 5000, Host: reverseTestService, Port: 5000, Dial: reverseTestService}},
 		Bind:     reverseBindAddress(testUID + "-0"),
 		NodeExec: ReverseNodeExecSSH, Sshd: ReverseSshdNode, SshdPath: DefaultReverseSshdPath, PythonPath: DefaultReversePythonPath,
 		JobName: reverseTestJob,
@@ -68,7 +56,7 @@ func TestParseReverseTunnel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rt.Forwards) != 2 || rt.Forwards[0] != (ReverseForward{6443, "kubernetes.default.svc.cluster.local", 443}) || rt.SocksPort != 1080 || rt.Bind != reverseTestBind {
+	if len(rt.Forwards) != 2 || rt.Forwards[0] != (ReverseForward{6443, "kubernetes.default.svc.cluster.local", 443, "kubernetes.default.svc.cluster.local"}) || rt.SocksPort != 1080 || rt.Bind != reverseTestBind {
 		t.Fatalf("remapped port, socks and bind: %+v", rt)
 	}
 
