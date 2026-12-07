@@ -686,7 +686,7 @@ type jobState struct {
 func (d *Executor) observe(ctx context.Context, q *v1alpha1.OffloadRequest, req jobRequest, pendingMessage, refused string) (jobState, *refusal) {
 	members := memberPods(req)
 	phase := v1.PodPending
-	if started(q) {
+	if jobRan(q) {
 		phase = v1.PodRunning
 	}
 	uids := make([]string, len(members))

@@ -2,6 +2,7 @@ package v1alpha1
 
 import (
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	kueue "sigs.k8s.io/kueue/apis/kueue/v1beta2"
@@ -290,4 +291,22 @@ type OffloadRequestList struct {
 
 func init() {
 	SchemeBuilder.Register(&OffloadRequest{}, &OffloadRequestList{})
+}
+
+// JobStarted reports whether the request's job started at the site: it has a
+// start time, or is admitted or finished. The offload controller sets the check
+// Ready from then on, and the virtual node shows the pods running.
+func (q *OffloadRequest) JobStarted() bool {
+	return q.Status.StartTime != nil ||
+		meta.IsStatusConditionTrue(q.Status.Conditions, OffloadRequestAdmitted) ||
+		meta.IsStatusConditionTrue(q.Status.Conditions, OffloadRequestFinished)
+}
+
+// JobName is the request's job in messages: "job <ID>", or "the job" before the
+// site gave it an ID.
+func (q *OffloadRequest) JobName() string {
+	if q.Status.JobID == "" {
+		return "the job"
+	}
+	return "job " + q.Status.JobID
 }

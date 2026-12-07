@@ -421,7 +421,7 @@ func (d *Executor) stageOutDeleted(ctx context.Context, q *v1alpha1.OffloadReque
 // copiesBackOnDelete reports whether a deleted request has outputs to copy back:
 // stage-out paths, a job that started, and no copy by the request's poll.
 func (d *Executor) copiesBackOnDelete(q *v1alpha1.OffloadRequest) bool {
-	return d.Config.Staging.Enabled && started(q) && !stagedOut(q) && len(stagePaths(jobRequestOf(q), StageOutAnnotation)) > 0
+	return d.Config.Staging.Enabled && jobRan(q) && !stagedOut(q) && len(stagePaths(jobRequestOf(q), StageOutAnnotation)) > 0
 }
 
 // stagedOut reports whether the request's poll copied its outputs back already,

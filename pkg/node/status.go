@@ -3,7 +3,6 @@ package node
 import (
 	"fmt"
 	"net"
-	"strconv"
 	"strings"
 	"time"
 
@@ -68,10 +67,10 @@ func podStatus(pod *corev1.Pod, wl *kueue.Workload, q *v1alpha1.OffloadRequest, 
 	case q == nil:
 		pendingStatus(st, pod, ReasonWaitingForAttempt, "", now)
 	case rank >= members:
-		rejectedStatus(st, pod, ReasonNotOffloaded, fmt.Sprintf("rank %d: %s has %d member(s)", rank, jobOf(q), members), now)
+		rejectedStatus(st, pod, ReasonNotOffloaded, fmt.Sprintf("rank %d: %s has %d member(s)", rank, q.JobName(), members), now)
 	case meta.IsStatusConditionTrue(q.Status.Conditions, v1alpha1.OffloadRequestFinished):
 		finishedStatus(st, pod, q, rank, now)
-	case !started(q) || rankWaits(q, rank):
+	case !q.JobStarted() || rankWaits(q, rank):
 		reason := q.Status.Reason
 		switch {
 		case reason != "":
@@ -107,13 +106,6 @@ func exitReason(code int32) string {
 		return "Completed"
 	}
 	return "Error"
-}
-
-// started reports whether q's job started at the site.
-func started(q *v1alpha1.OffloadRequest) bool {
-	return q.Status.StartTime != nil ||
-		meta.IsStatusConditionTrue(q.Status.Conditions, v1alpha1.OffloadRequestAdmitted) ||
-		meta.IsStatusConditionTrue(q.Status.Conditions, v1alpha1.OffloadRequestFinished)
 }
 
 // rankWaits reports whether member rank of q's started job has not started
@@ -223,11 +215,11 @@ func runningStatus(st *corev1.PodStatus, pod *corev1.Pod, q *v1alpha1.OffloadReq
 	notReady := ""
 	switch {
 	case meta.IsStatusConditionTrue(q.Status.Conditions, v1alpha1.OffloadRequestStagingOut):
-		notReady = jobOf(q) + " ended, staging out"
+		notReady = q.JobName() + " ended, staging out"
 	case r.State != v1alpha1.RankRunning:
-		notReady = fmt.Sprintf("rank %d of %s ended, the job runs on", rank, jobOf(q))
+		notReady = fmt.Sprintf("rank %d of %s ended, the job runs on", rank, q.JobName())
 	case rank == 0 && sh != nil && (!sh.Ready || net.ParseIP(sh.PodIP) == nil):
-		notReady = "the shadow of " + jobOf(q) + " is not ready"
+		notReady = "the shadow of " + q.JobName() + " is not ready"
 	}
 	probed := map[string]bool{}
 	if t := rankTemplate(q, rank); t != nil {
@@ -337,7 +329,7 @@ func finishedStatus(st *corev1.PodStatus, pod *corev1.Pod, q *v1alpha1.OffloadRe
 		if detail == "" {
 			detail = q.Status.Message
 		}
-		st.Phase, st.Message = corev1.PodFailed, withDetail(jobOf(q)+" failed", detail)
+		st.Phase, st.Message = corev1.PodFailed, withDetail(q.JobName()+" failed", detail)
 	}
 	var memberCode int32
 	var own, ownInit []corev1.ContainerStatus
@@ -518,18 +510,11 @@ func podFinished(pod *corev1.Pod) bool {
 
 // rankAnnotation is the rank pod stands for, or -1 when it has none.
 func rankAnnotation(pod *corev1.Pod) int {
-	n, err := strconv.Atoi(pod.Annotations[v1alpha1.RankAnnotation])
-	if err != nil || n < 0 {
+	rank, ok, err := v1alpha1.PodRank(pod)
+	if !ok || err != nil {
 		return -1
 	}
-	return n
-}
-
-func jobOf(q *v1alpha1.OffloadRequest) string {
-	if q.Status.JobID == "" {
-		return "the job"
-	}
-	return "job " + q.Status.JobID
+	return int(rank)
 }
 
 func withDetail(msg, detail string) string {

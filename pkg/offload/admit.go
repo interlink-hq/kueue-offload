@@ -2,7 +2,6 @@ package offload
 
 import (
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/meta"
 	kueue "sigs.k8s.io/kueue/apis/kueue/v1beta2"
 
 	"github.com/matbun/kueue-offload/api/v1alpha1"
@@ -13,14 +12,6 @@ import (
 // check's podSetUpdates send to the virtual node of its OffloadConfig, and the
 // binder binds there. Every attempt given up before its start goes on as
 // before the admission, with the quota released and no pod deleted.
-
-// started reports whether q's job has started at the site, or ended before
-// the offload controller saw it run.
-func started(q *v1alpha1.OffloadRequest) bool {
-	conds := q.Status.Conditions
-	return q.Status.StartTime != nil || meta.IsStatusConditionTrue(conds, v1alpha1.OffloadRequestAdmitted) ||
-		meta.IsStatusConditionTrue(conds, v1alpha1.OffloadRequestFinished)
-}
 
 // podSetUpdates are what the check sets on the pods of each PodSet that runs
 // (runPodSets): the node's label and nodeSelector, so that no scheduler but

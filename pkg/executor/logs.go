@@ -129,7 +129,7 @@ func (d *Executor) GetLogsHandler(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, fmt.Sprintf("rank %d of workload %s has no container %s", rank, uid, container), http.StatusBadRequest)
 			return
 		}
-		if !follow && (!started(req) || rankPending(req, rank)) {
+		if !follow && (!jobRan(req) || rankPending(req, rank)) {
 			http.Error(w, fmt.Sprintf("container %s of rank %d is waiting to start", logs[i].container, rank), http.StatusBadRequest)
 			return
 		}
@@ -354,7 +354,7 @@ func (d *Executor) waitForStart(ctx context.Context, uid string) bool {
 		switch {
 		case q == nil:
 			return false
-		case started(q):
+		case jobRan(q):
 			return true
 		}
 		select {

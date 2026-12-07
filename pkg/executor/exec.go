@@ -53,7 +53,7 @@ func (d *Executor) ExecHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st := rankStatus(req, rank)
-	if !started(req) || st == nil || st.State != v1alpha1.RankRunning || st.NodeName == "" {
+	if !jobRan(req) || st == nil || st.State != v1alpha1.RankRunning || st.NodeName == "" {
 		http.Error(w, fmt.Sprintf("container %s of rank %d is not running", container, rank), http.StatusBadRequest)
 		return
 	}

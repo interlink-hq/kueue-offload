@@ -204,7 +204,7 @@ func (r *WorkloadReconciler) sync(ctx context.Context, s site, wl *kueue.Workloa
 	now := r.now()
 	name := st.Name
 	conds := q.Status.Conditions
-	job := jobOf(q)
+	job := q.JobName()
 
 	if c := meta.FindStatusCondition(conds, v1alpha1.OffloadRequestAccepted); c != nil && c.Status == metav1.ConditionFalse {
 		msg := c.Message
@@ -242,7 +242,7 @@ func (r *WorkloadReconciler) sync(ctx context.Context, s site, wl *kueue.Workloa
 		msg, event, eventType = unanswered, EventExecutorUnreachable, corev1.EventTypeWarning
 	}
 	next := kueue.AdmissionCheckState{Name: name, State: kueue.CheckStatePending, Message: msg}
-	if st.State == kueue.CheckStateReady || started(q) {
+	if st.State == kueue.CheckStateReady || q.JobStarted() {
 		next = readyState(s, wl, name, msg)
 	}
 	wrote, err := r.writeCheck(ctx, wl, next)
@@ -262,13 +262,13 @@ func (r *WorkloadReconciler) sync(ctx context.Context, s site, wl *kueue.Workloa
 // make a failed head again. One never admitted keeps its check Pending.
 func (r *WorkloadReconciler) finish(ctx context.Context, s site, wl *kueue.Workload, st *kueue.AdmissionCheckState, owner *workloadOwner, q *v1alpha1.OffloadRequest, c *metav1.Condition) error {
 	succeeded := c.Reason == v1alpha1.OffloadRequestSucceeded
-	msg := jobOf(q) + " completed"
+	msg := q.JobName() + " completed"
 	if !succeeded {
 		detail := c.Message
 		if detail == "" {
 			detail = q.Status.Message
 		}
-		msg = withDetail(jobOf(q)+" failed", "", detail)
+		msg = withDetail(q.JobName()+" failed", "", detail)
 	}
 	next := readyState(s, wl, st.Name, msg)
 	if owner.ray() && st.State == kueue.CheckStatePending {
@@ -488,7 +488,7 @@ func (r *WorkloadReconciler) writeCheck(ctx context.Context, wl *kueue.Workload,
 // lost.
 func progress(q *v1alpha1.OffloadRequest, namespace string) string {
 	st := &q.Status
-	job := jobOf(q)
+	job := q.JobName()
 	switch {
 	case meta.IsStatusConditionTrue(st.Conditions, v1alpha1.OffloadRequestStagingOut):
 		return withDetail(job+" ended, staging out", "", st.Message)
@@ -515,14 +515,6 @@ func progress(q *v1alpha1.OffloadRequest, namespace string) string {
 
 func waitingMessage(namespace string) string {
 	return "waiting for the executor in namespace " + namespace
-}
-
-// jobOf names the request's job in check messages.
-func jobOf(q *v1alpha1.OffloadRequest) string {
-	if q.Status.JobID == "" {
-		return "the job"
-	}
-	return "job " + q.Status.JobID
 }
 
 func withDetail(msg, reason, detail string) string {

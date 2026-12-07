@@ -72,7 +72,7 @@ func TestGetLogsOfPendingRank(t *testing.T) {
 	})
 	e.submit(markIndependent(testRequest(2)))
 	e.setStatus(0, "node07", runningContainer(executorCtn, time.Now()))
-	if q := e.poll(); !started(q) || !rankPending(q, 1) {
+	if q := e.poll(); !jobRan(q) || !rankPending(q, 1) {
 		t.Fatalf("rank 0 runs, rank 1 waits: %+v", q.Status)
 	}
 	e.setLog(0, executorCtn, "zero\n")

@@ -421,7 +421,9 @@ func jobEnded(q *v1alpha1.OffloadRequest) bool {
 		meta.IsStatusConditionTrue(q.Status.Conditions, v1alpha1.OffloadRequestEvicted)
 }
 
-// started reports whether a rank of the request's job ran: its log exists.
-func started(q *v1alpha1.OffloadRequest) bool {
-	return q.Status.StartTime != nil || meta.IsStatusConditionTrue(q.Status.Conditions, v1alpha1.OffloadRequestAdmitted) || jobEnded(q)
+// jobRan reports whether a rank of the request's job may have run, so that its
+// log may exist: the job started (OffloadRequest.JobStarted), or it ended, a lost
+// job included.
+func jobRan(q *v1alpha1.OffloadRequest) bool {
+	return q.JobStarted() || jobEnded(q)
 }
