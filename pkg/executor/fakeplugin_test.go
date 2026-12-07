@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -16,19 +15,20 @@ import (
 
 // fakePlugin is an interLink plugin behind the API server: /create, /status (with
 // an empty list, the ping), /getLogs, /delete, /createPodGroup and /estimate.
-// Every answer is scripted by the test. With capability pod-group, which it
-// lists by default, members of a pod group are buffered until the last one, as
-// the Slurm plugin's gang path does; without it every pod is its own job,
-// numbered from fakeJobID by completion index. /createPodGroup gives every pod of
-// the group fakeJobID, as the Slurm plugin does; the executor calls it only when
-// a test lists pod-group-create, and /estimate only when a test lists estimate.
+// Every answer is scripted by the test. /create makes every pod its own job,
+// numbered from fakeJobID by completion index. /createPodGroup, which it lists
+// by default with capability pod-group-create, gives every pod of the group
+// fakeJobID, as the Slurm plugin does, and records them as /create does; the
+// executor calls /estimate only when a test lists estimate.
 type fakePlugin struct {
 	t   *testing.T
 	srv *httptest.Server
 
 	mu sync.Mutex
-	// created holds every /create body, in arrival order.
-	created []commonIL.RetrievedPodData
+	// created holds every pod the plugin got, from /create or /createPodGroup,
+	// in arrival order; createCalls counts the /create calls.
+	created     []commonIL.RetrievedPodData
+	createCalls int
 	// createCodes answer the next /create calls, one each; 200 once used up.
 	createCodes []int
 	createText  string
@@ -51,10 +51,6 @@ type fakePlugin struct {
 	ended   map[string]bool
 	deleted []string
 	pings   int
-	// groups holds the buffered members of each pod group.
-	groups map[string][]string
-	// holdGroups keeps every pod group buffered: no member gets a job ID.
-	holdGroups bool
 	// capabilities are listed in the ping answer; pingBody, when set, replaces
 	// that answer.
 	capabilities []string
@@ -80,8 +76,8 @@ type fakePodGroup struct {
 }
 
 func newFakePlugin(t *testing.T) *fakePlugin {
-	p := &fakePlugin{t: t, status: map[string]commonIL.PodStatus{}, logs: map[string]string{}, ended: map[string]bool{}, groups: map[string][]string{},
-		capabilities: []string{CapabilityPodGroup}}
+	p := &fakePlugin{t: t, status: map[string]commonIL.PodStatus{}, logs: map[string]string{}, ended: map[string]bool{},
+		capabilities: []string{CapabilityPodGroupCreate}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/create", p.create)
 	mux.HandleFunc("/status", p.statusHandler)
@@ -110,6 +106,7 @@ func (p *fakePlugin) create(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.created = append(p.created, data)
+	p.createCalls++
 	if len(p.createCodes) > 0 {
 		code := p.createCodes[0]
 		p.createCodes = p.createCodes[1:]
@@ -119,33 +116,28 @@ func (p *fakePlugin) create(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	pod := data.Pod
-	jid := fakeJobID
-	if group := pod.Labels[PodGroupNameLabel]; group == "" || !slices.Contains(p.capabilities, CapabilityPodGroup) {
-		base, _ := strconv.Atoi(fakeJobID)
-		index, _ := strconv.Atoi(pod.Labels[JobCompletionIndexLabel])
-		jid = strconv.Itoa(base + index)
-	} else {
-		n, _ := strconv.Atoi(pod.Annotations[PodGroupTotalCountAnnotation])
-		p.groups[group] = append(p.groups[group], string(pod.UID))
-		if len(p.groups[group]) < n || p.holdGroups {
-			jid = ""
-		} else {
-			delete(p.groups, group)
-		}
-	}
-	writeTestJSON(w, commonIL.CreateStruct{PodUID: string(pod.UID), PodJID: jid})
+	base, _ := strconv.Atoi(fakeJobID)
+	index, _ := strconv.Atoi(pod.Labels[JobCompletionIndexLabel])
+	writeTestJSON(w, commonIL.CreateStruct{PodUID: string(pod.UID), PodJID: strconv.Itoa(base + index)})
 }
 
 func (p *fakePlugin) createPodGroup(w http.ResponseWriter, r *http.Request) {
-	var body fakePodGroup
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	var data commonIL.RetrievedPodGroupData
+	if err := json.NewDecoder(r.Body).Decode(&data); err != nil {
 		p.t.Errorf("fake plugin: decoding /createPodGroup: %v", err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	body := fakePodGroup{GroupUID: data.GroupUID}
+	for _, pod := range data.Pods {
+		body.Pods = append(body.Pods, struct {
+			Pod v1.Pod `json:"pod"`
+		}{Pod: pod.Pod})
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.groupCalls = append(p.groupCalls, body)
+	p.created = append(p.created, data.Pods...)
 	if len(p.groupCodes) > 0 {
 		code := p.groupCodes[0]
 		p.groupCodes = p.groupCodes[1:]
@@ -254,9 +246,6 @@ func (p *fakePlugin) delete(w http.ResponseWriter, r *http.Request) {
 	}
 	p.mu.Lock()
 	p.deleted = append(p.deleted, string(pod.UID))
-	for group, uids := range p.groups {
-		p.groups[group] = slices.DeleteFunc(uids, func(u string) bool { return u == string(pod.UID) })
-	}
 	p.mu.Unlock()
 	w.WriteHeader(http.StatusOK)
 }
@@ -282,6 +271,13 @@ func (p *fakePlugin) estimateCalls() []EstimateRequest {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return append([]EstimateRequest(nil), p.estimates...)
+}
+
+// createCallCount returns how many /create calls the plugin got.
+func (p *fakePlugin) createCallCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.createCalls
 }
 
 // podGroupCalls returns the /createPodGroup bodies, in arrival order.

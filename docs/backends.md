@@ -19,17 +19,13 @@ ba9f7e85. `htc` is interlink-htcondor-plugin at 5f9ecdb. Kueue paths follow `kue
   `/createPodGroup` where the plugin lists it.
 - Queue, account and wall time reach the plugin as annotations that OffloadConfig defines per
   flavor. The executor holds no Slurm flags.
-- A plugin lists `pod-group` in its ping answer when it runs N `/create` calls that share Kueue's
-  pod group label as one allocation. The Slurm plugin has it since 0.6.4-pre2
-  (https://github.com/interlink-hq/interlink-slurm-plugin/pull/174 and
-  https://github.com/interlink-hq/interlink-slurm-plugin/pull/173). On a plugin without it, a
-  gang is refused, and a Workload marked `independent-pods` runs as one job per pod.
-- `/create` answers 503 for a transient refusal (submit limit, scheduler down) and 4xx for a
-  permanent one.
-- A plugin that also lists `pod-group-create` gets a pod group in one `POST /createPodGroup` and
-  submits it as one job without buffering. The executor uses it when listed and keeps per-pod
-  `/create` otherwise, and when an API server without the route answers 404; the route is in
-  interLink since 0.6.4-pre2.
+- A plugin lists `pod-group-create` in its ping answer when it takes the members of a pod group in
+  one `POST /createPodGroup` and submits them as one job. The route is in interLink since
+  0.6.4-pre2 (https://github.com/interlink-hq/interLink/pull/606), the Slurm plugin's handler
+  too (https://github.com/interlink-hq/interlink-slurm-plugin/pull/174). On a plugin without it,
+  a gang is refused, and a Workload marked `independent-pods` runs as one job per pod.
+- `/create` and `/createPodGroup` answer 503 for a transient refusal (submit limit, scheduler
+  down) and 4xx for a permanent one.
 
 ## 1. Components
 
@@ -86,29 +82,27 @@ commands, such as a Ray cluster, rely on that.
 
 - Rendering a pod as a job: the job script, resource translation, runtime and probes (slurm
   `prepare.go`, `Create.go`).
-- A gang as one allocation: the buffer that turns N group members into one `sbatch --nodes=N`
-  (slurm `gang.go:791`), rank placement and site launchers (`launcher.go`).
+- A gang as one allocation: the `/createPodGroup` handler that turns N group members into one
+  `sbatch --nodes=N` (slurm `podgroup.go`), rank placement and site launchers (`launcher.go`).
 - Queue and account flags, read from the plugin's own annotation (`slurm-job.vk.io/flags`, slurm
   `prepare.go:1189`).
 - Detecting submit limits and an unreachable site: the stderr patterns now in the executor
-  (`executor.go:456`) move to `Create.go`, which answers 503 (3.4).
+  (`executor.go:456`) move to `Create.go`, which answers 503 (3.3).
 - The transport to the site (ssh shims, sshfs), job directories and their cleanup.
 
 ### 1.4 How the executor drives a plugin
 
-Submit. The executor sends one `POST /create` per member, each with a PodCreateRequests, and keeps
-the `PodJID` of each answer. The job ID is the last non-empty one, as today
-(`executor.go:420-430`); for independent pods (3.6) every member must name its job, and the job ID
-lists them (`pkg/executor/server.go:367-368`). If a call fails, it sends `POST /delete` for the
-members created so far, which also drops buffered gang members (slurm `Delete.go:83`). A plugin
-that lists `pod-group-create` gets a pod group's members in one `POST /createPodGroup` instead (3.3).
+Submit. The executor sends a pod group's members in one `POST /createPodGroup` (3.2) and keeps the
+group's job ID. A single pod and independent pods (3.5) go one `POST /create` each, with a
+PodCreateRequests; every member must name its job, and the job ID lists them. If a call fails, it
+sends `POST /delete` for the members created so far.
 
 Status. The executor sends one `GET /status` with every member (name, namespace, UID, containers)
 and sets `status.phase` to `Pending` or `Running` on each one. The phase is required: the API
 server asks the plugin again only for pods that are running, pending or not yet cached (il
 `pkg/interlink/api/status.go:68-72`). A member sent without a phase would get its first cached
 answer forever. `rankState` (`executor.go:782-810`) maps each PodStatus to a rank unchanged, and
-the rules of 3.5 replace `squeue`.
+the rules of 3.4 replace `squeue`.
 
 Delete and logs. `POST /delete` and `GET /getLogs` are sent once per member.
 
@@ -208,8 +202,7 @@ copy of the type; the Slurm plugin already carries one (slurm `pkg/slurm/types.g
 
 | Capability | Route | What the executor does with it |
 | --- | --- | --- |
-| `pod-group` | `/create` per member | a pod group as one allocation (3.2) |
-| `pod-group-create` | `POST /createPodGroup` | a pod group in one call (3.3) |
+| `pod-group-create` | `POST /createPodGroup` | a pod group as one job, in one call (3.2) |
 | `estimate` | `POST /estimate` | asks, before an attempt's first create, when the site would start the job (`design.md`, "Start estimate") |
 
 `/estimate` takes `{"nodes": N, "gpusPerNode": M, "cpusPerNode": C, "time": "HH:MM:SS", "flags":
@@ -224,28 +217,11 @@ route. A plugin that does not list `estimate` gets no call: the executor submits
 job waits in the site's queue. The estimate matters only to an OffloadConfig that sets
 `maxStartDelay`.
 
-### 3.2 `pod-group`: a gang as one allocation over per-pod /create
+### 3.2 `pod-group-create`: a pod group in one call
 
-A plugin that lists `pod-group` makes this promise. N `/create` calls whose pods carry the same
-`kueue.x-k8s.io/pod-group-name` label and the annotation `kueue.x-k8s.io/pod-group-total-count: "N"`
-(Kueue's keys, `0.16.9 pkg/controller/jobs/pod/constants/constants.go:27-28`) run as one job. Each
-pod's rank is its `batch.kubernetes.io/job-completion-index` label, and rank 0 is the head. Until
-the last member arrives, the plugin answers with an empty `PodJID`; after that it answers with the
-shared job ID.
-
-The Slurm plugin's gang buffer already does exactly this (slurm `gang.go:46-59`, `:149-151`,
-`:791`, `Create.go:337-362`), and `buildMember` already writes these keys
-(`executor_members.go:99-109`). No new endpoint, type or annotation is needed. From step 1 the
-Slurm plugin lists `pod-group` when `GangSchedulingEnabled` is set (slurm `types.go:123`). The
-executor sends all members of a Workload in one pass and in rank order, as today
-(`executor.go:421-430`). A Workload with several PodSets, such as a JobSet's leader and workers,
-forms one group whose ranks are numbered across the PodSets.
-
-### 3.3 `pod-group-create`: a pod group in one call
-
-Issue 5 asks for the PodSet itself to reach the plugin. A plugin that lists `pod-group-create`
-takes the members of a pod group in one call, `POST /createPodGroup`, and submits them as one job
-without buffering them. The executor sends:
+A plugin that lists `pod-group-create` takes the members of a pod group in one call, `POST
+/createPodGroup`, and submits them as one job. The executor sends interLink's
+`PodGroupCreateRequests`:
 
 ```go
 type PodGroupCreateRequests struct {
@@ -256,38 +232,35 @@ type PodGroupCreateRequests struct {
 
 The call is named after Kubernetes' own PodGroup (`scheduling.k8s.io` Workload and PodGroup,
 KEP-4671), the set of pods scheduled together; PodSet is Kueue's term. The Workload's PodSets are
-flattened in rank order, PodSet after PodSet, and rank 0 is the head; each member still carries
-its PodSet in its annotations. Each rank is a whole pod, not a template and a count: its projected
-and downward API files differ (pod name, UID, rank annotations), and the plugin keeps its per-pod
-translation. The API server prepares each pod as for `/create` (`getData`, then the job script
-step) and sends the plugin the same shape with `RetrievedPodData` in place of
+flattened in rank order, PodSet after PodSet, and rank 0 is the head; a JobSet's leader and
+workers form one group whose ranks are numbered across the PodSets. Each member carries its PodSet
+in its annotations, Kueue's `kueue.x-k8s.io/pod-group-name` label and
+`kueue.x-k8s.io/pod-group-total-count` annotation, and its rank as the
+`batch.kubernetes.io/job-completion-index` label. Each rank is a whole pod, not a template and a
+count: its projected and downward API files differ (pod name, UID, rank annotations), and the
+plugin keeps its per-pod translation. The API server prepares each pod as for `/create` (`getData`,
+then the job script step) and sends the plugin the same shape with `RetrievedPodData` in place of
 `PodCreateRequests`. It relays the answer unchanged: 200 with a `[]CreateStruct`, one entry per
 pod in request order, every `PodJID` the group's job ID; 400 for a bad request or a permanent
-refusal and 503 for a transient one, as `/create` (3.4). Status, logs and delete stay per pod, so
+refusal and 503 for a transient one, as `/create` (3.3). Status, logs and delete stay per pod, so
 the shadow and the log relay do not change.
 
 - interLink: the types and the route are upstream since 0.6.4-pre2
-  (https://github.com/interlink-hq/interLink/pull/606); the executor uses
-  `interlink.PodGroupCreateRequests`.
-- Slurm plugin: the handler renders each pod as `/create` does and submits the group as the one
-  `sbatch --nodes=N` job of the gang path, with no buffer and no timeout sweep. A retried call
-  whose pods already share a job gets that job again. It lists `pod-group-create`.
-- Executor: a pod group on a plugin that lists `pod-group-create` goes in one `/createPodGroup`
-  (`createsPodGroup` in `pkg/executor/capabilities.go`, `createPodGroup` in `server.go`). A failed
-  call, or an answer that does not list every member once in rank order with one job ID, deletes
-  the members as a failed `/create` does. A plugin with only `pod-group`, independent pods and a
-  single pod keep the per-pod `/create` path. So does a pod group whose `/createPodGroup` answers
-  404: the ping that lists `pod-group-create` passes through any API server, and one without the
-  route submitted nothing.
+  (https://github.com/interlink-hq/interLink/pull/606).
+- Slurm plugin: the handler renders each pod as `/create` does and submits the group as one
+  `sbatch --nodes=N` job. A retried call whose pods already share a job gets that job again. It
+  lists `pod-group-create` when `GangSchedulingEnabled` is set.
+- Executor: a pod group goes in one `/createPodGroup` (`createPodGroup` in
+  `pkg/executor/server.go`). A failed call, or an answer that does not list every member once in
+  rank order with one job ID, deletes the members as a failed `/create` does. Independent pods and
+  a single pod go to `/create`, one job each.
 
-It saves N round trips that each carry the Workload's Secrets, and the wait for the last member.
-
-### 3.4 Transient and permanent refusals
+### 3.3 Transient and permanent refusals
 
 | `/create` answer | Meaning | Executor and check |
 | --- | --- | --- |
-| 200 | accepted; `PodJID` may be empty for a buffered member | `Pending` |
-| 503 | try later: a submit limit, or the scheduler or site cannot be reached | `Pending` with the plugin's text and the quota held. For a gang the executor deletes the members created so far and submits again at the next poll; for independent pods the members the site took stay and the rest are created at later polls, so a per-user job limit runs them one after the other |
+| 200 | accepted, with the job ID | `Pending` |
+| 503 | try later: a submit limit, or the scheduler or site cannot be reached | `Pending` with the plugin's text and the quota held. For a gang the executor deletes the members and submits again at the next poll; for independent pods the members the site took stay and the rest are created at later polls, so a per-user job limit runs them one after the other |
 | 400, 403, 422 | permanent: a refused account, an invalid request or an unsupported shape | `Rejected` |
 | another 5xx, or no answer | transient | `Pending`, submitted again every `pollInterval`; `Retry` after `executorLostTimeout` |
 
@@ -297,7 +270,7 @@ answer the same way (il `pkg/virtualkubelet/execute.go:454`), so this convention
 for it. Today the Slurm plugin answers 504 to every sbatch failure (slurm `Create.go:348`,
 `:371`). Step 1 makes it classify failures with the patterns the executor uses now.
 
-### 3.5 Job state from /status alone
+### 3.4 Job state from /status alone
 
 Without `squeue`, the executor derives the job's state only from `/status`:
 - queued: no rank runs; the first waiting reason and message become the check message.
@@ -315,13 +288,13 @@ The Slurm plugin's state pattern has no `CA` (slurm `Status.go:47`), and today t
 comes from the executor's own `squeue` call (`executor.go:516-548`). Step 1 moves both into the
 plugin's `/status`.
 
-### 3.6 Workload shapes
+### 3.5 Workload shapes
 
 `independent-pods` is the owner annotation `offload.interlink.eu/independent-pods: "true"`. It is
 forwarded like the owner's other annotations (`pkg/offload/podsets.go:21`, `:53`), and the executor
 reads it on every PodSet's template (`pkg/executor/capabilities.go:33`).
 
-| Shape (Workload PodSets) | Plugin with `pod-group` | Plugin without it |
+| Shape (Workload PodSets) | Plugin with `pod-group-create` | Plugin without it |
 | --- | --- | --- |
 | single pod, or a Job with parallelism 1 (one PodSet, count 1) | one job | one job |
 | one pod whose template names a site launcher (`interlink.eu/launcher`) | one allocation of one node (a pod group of one) | refused |
@@ -407,8 +380,8 @@ How each shape runs through the HTCondor plugin:
   (`:1070-1081`); the executor's `requestsAsLimits` (`executor_members.go:175`) gives limits to a
   template that sets only requests.
 - A Job with parallelism N and `independent-pods` runs as N jobs, with status per rank.
-- Gangs are refused, because the plugin does not list `pod-group`. Adding `pod-group` for
-  HTCondor would need the parallel universe and a dedicated scheduler on the pool.
+- Gangs are refused, because the plugin does not list `pod-group-create`. Adding it for HTCondor
+  would need the parallel universe and a dedicated scheduler on the pool.
 - The account and the wall time need a plugin change: an annotation whose submit description
   lines are appended before `Queue`, after the plugin's own `+MaxWallTimeMins = 60`, so the
   flavor's value wins (htc branch `feat/submit-lines`, `_submit_lines`), filled per flavor:
@@ -435,7 +408,7 @@ What is refused or limited:
 - Exit codes. The plugin reports reason `Completed` whatever the exit code (htc
   `handles.py:1931`), so a failed job reads `rank 0 exited with code 3 (Completed)`.
 - Init containers run inside the job script, but their status is not reported.
-- A job removed outside (`condor_rm`) goes to `Retry` through reason `Cancelled` (3.5), although
+- A job removed outside (`condor_rm`) goes to `Retry` through reason `Cancelled` (3.4), although
   its exit code is 0. A held job stays queued until the maximum queue time ends it.
 
 The plugin changes go upstream in interlink-htcondor-plugin: the submit-lines annotation; 503
@@ -447,7 +420,7 @@ The tests need no HTCondor pool:
 1. A fake plugin in Go (`pkg/executor/fakeplugin_test.go`), an httptest server with `/create`,
    `/status`, `/getLogs`, `/delete` and the ping. Each member is scripted: 503 N times, 400, queued
    with a reason, running with a node, terminated with exit codes, `Cancelled`, missing. Its
-   capabilities can be switched on or off. Table tests cover every case of 3.4 to 3.6 and assert
+   capabilities can be switched on or off. Table tests cover every case of 3.3 to 3.5 and assert
    the check state and message, the deletion of members after a failure, and the OffloadRequest
    status.
 2. The same tables through a real API server, built from il `cmd/interlink` and started by the
@@ -488,12 +461,12 @@ project. "Slurm e2e" below means that set of tests.
 
 1. **The Slurm plugin follows the conventions.** `Create.go` answers 503 or 400 using the patterns
    of `executor.go:456` and the ssh exit code 255. `/status` reports `CA` as `Cancelled`, and `CF`
-   and `PD` as waiting with squeue's reason. The ping lists `pod-group` when
+   and `PD` as waiting with squeue's reason. The ping lists `pod-group-create` when
    `GangSchedulingEnabled` is set. The in-process executor does not change. Test: plugin unit
    tests per sbatch stderr and squeue state; the virtual kubelet path is unaffected.
 2. **The executor drives the plugin over HTTP, still inside the plugin binary.** Contract calls to
    the plugin's own listener replace `createPod`, `podStatuses`, `squeue`, `scancel` and the file
-   reads, and the job state follows 3.5. Test: executor tests against the fake plugin; Slurm e2e.
+   reads, and the job state follows 3.4. Test: executor tests against the fake plugin; Slurm e2e.
 3. **Per-flavor annotations.** OffloadConfig flavors carry templated annotations, the controller
    expands them, the executor API's PodSet carries them, and `buildMember` stops writing Slurm
    flags. The wall time comes from `maximumExecutionTimeSeconds`. The reference OffloadConfig is
@@ -521,7 +494,7 @@ project. "Slurm e2e" below means that set of tests.
    the membership controller renders. One API server and plugin run per user on a test login host
    or in the mini container. Open an upstream issue for identity forwarding and per-caller scoping
    (section 4).
-10. **`pod-group-create`.** Done: the Slurm plugin's `/createPodGroup` and the executor's choice by
-    capability (3.3). The API server route is in interLink 0.6.4-pre2
-    (https://github.com/interlink-hq/interLink/pull/606). Test: executor tests against the fake plugin, with and without the
-    capability; plugin unit tests.
+10. **`pod-group-create`.** Done: the Slurm plugin's `/createPodGroup` and the executor's use of it
+    for every pod group (3.2). The API server route is in interLink 0.6.4-pre2
+    (https://github.com/interlink-hq/interLink/pull/606). Test: executor tests against the fake
+    plugin, with and without the capability; plugin unit tests.

@@ -202,7 +202,7 @@ case_gang() {
 	msg=$(job_pod gang status.message)
 	reason=$(job_pod gang status.reason)
 	dirs=$(pool sh -c 'ls -d /utils/.interlink/gang-* 2>/dev/null | wc -l')
-	if [ "$(job_cond gang Failed status)" = True ] && [ "$reason" = Rejected ] && [[ "$msg" == *'"pod-group"'* && "$msg" == *offload.interlink.eu/independent-pods* ]] && [ "$dirs" = 0 ]; then
+	if [ "$(job_cond gang Failed status)" = True ] && [ "$reason" = Rejected ] && [[ "$msg" == *'"pod-group-create"'* && "$msg" == *offload.interlink.eu/independent-pods* ]] && [ "$dirs" = 0 ]; then
 		pass gang "Job Failed; its pod $reason: \"$msg\"; job directories of gang members in the plugin: $dirs"
 	else
 		fail gang "Job conditions $(kubectl -n "$NS" get job gang -o jsonpath='{.status.conditions[*].type}'); pod $reason: \"$msg\"; job directories of gang members in the plugin: $dirs"

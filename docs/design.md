@@ -399,7 +399,7 @@ The executor of the namespace whose site is `spec.site` takes a request by addin
 | Field | Meaning |
 | --- | --- |
 | `lastSyncTime` | the heartbeat, on every poll, also when nothing changed ([Executor heartbeat](#executor-heartbeat)) |
-| condition `Accepted` | `True` once taken; `False` for a permanent refusal, with the refusal as message: an account not in `AllowedAccounts`, a site it does not serve, a member outside the site's `Resources` or a Slurm option outside its `AllowedFlags` ([Configuration](#configuration)), a request its Workload does not match (below), PodSets of one allocation with different annotations (or, with a launcher, different containers), several pods in one allocation, or one that names a site launcher, on a plugin that does not list `pod-group`, exposed ports or reverse forwards on a site with no `Shadow.LoginHost`, more than 9999 members, a stage path outside the staging volumes or on a volume whose claim the namespace lacks, a failed stage-in, a reference it cannot read, a token it may not request, the plugin refusing the job with 400, 403 or 422 |
+| condition `Accepted` | `True` once taken; `False` for a permanent refusal, with the refusal as message: an account not in `AllowedAccounts`, a site it does not serve, a member outside the site's `Resources` or a Slurm option outside its `AllowedFlags` ([Configuration](#configuration)), a request its Workload does not match (below), PodSets of one allocation with different annotations (or, with a launcher, different containers), several pods in one allocation, or one that names a site launcher, on a plugin that does not list `pod-group-create`, exposed ports or reverse forwards on a site with no `Shadow.LoginHost`, more than 9999 members, a stage path outside the staging volumes or on a volume whose claim the namespace lacks, a failed stage-in, a reference it cannot read, a token it may not request, the plugin refusing the job with 400, 403 or 422 |
 | condition `StagingIn` | `True` while the stage-in Job runs |
 | condition `QuotaReserved` | `True` once the job is submitted and waits in the site's queue; its `lastTransitionTime` starts `maxQueueTime` |
 | condition `Admitted` | `True` while a container of a rank runs, or the head has a node; `False` while the job waits in the site's queue, also while ranks of independent pods wait for the site after the others ended |
@@ -670,9 +670,8 @@ never on the flavor's PodSet annotations, which are the site's. Refusals are per
 `Staging.DeleteGrace` is how long after a started job's request is deleted the copy back starts, so
 that the cancelled job stops writing first; `Staging.StageOutTimeout` is the stage-out Job's
 `activeDeadlineSeconds`, and the longest a deleted request waits for it.
-The plugin needs a pod group to run as one job: for Slurm, `GangSchedulingEnabled: true` (and a
-`GangTimeout`, 10 minutes in the sample) in its own configuration, which makes its ping list
-`pod-group`.
+The plugin needs a pod group to run as one job: for Slurm, `GangSchedulingEnabled: true` in its own
+configuration, which makes its ping list `pod-group-create`.
 
 ### Workload shapes
 
@@ -682,11 +681,11 @@ pings update them too. A missing field, or an answer that is not JSON, means non
 ping keeps the last answer. A submit that needs them before the first answer pings at once; a
 failed ping leaves the request waiting without a heartbeat.
 
-| Shape (Workload PodSets) | Plugin that lists `pod-group` | Plugin without it |
+| Shape (Workload PodSets) | Plugin that lists `pod-group-create` | Plugin without it |
 | --- | --- | --- |
 | one pod that names no site launcher: a single pod, a Job with parallelism 1 | one job | one job |
-| one pod that names a site launcher (`interlink.eu/launcher`, on its template, the owner or the flavor): a 1-node TrainJob, a Ray owner of its head alone | one allocation of one node, a pod group of one, which the plugin starts through the launcher | refused (`Accepted=False`) naming the launcher and `pod-group` |
-| several pods: a Job with parallelism N, a pod group, a JobSet, a TrainJob | one allocation, ranks numbered across the PodSets | refused (`Accepted=False`) naming `pod-group` and `offload.interlink.eu/independent-pods` |
+| one pod that names a site launcher (`interlink.eu/launcher`, on its template, the owner or the flavor): a 1-node TrainJob, a Ray owner of its head alone | one allocation of one node, a pod group of one, which the plugin starts through the launcher | refused (`Accepted=False`) naming the launcher and `pod-group-create` |
+| several pods: a Job with parallelism N, a pod group, a JobSet, a TrainJob | one allocation, ranks numbered across the PodSets | refused (`Accepted=False`) naming `pod-group-create` and `offload.interlink.eu/independent-pods` |
 | several pods, `offload.interlink.eu/independent-pods: "true"` on every template | one job per pod | one job per pod |
 
 The owner's annotation reaches every template ([Owner annotations](#owner-annotations)). Counts come
@@ -719,13 +718,11 @@ and `<count>` below is the total of every PodSet's count:
   also Kueue's pod-group label
   `kueue.x-k8s.io/pod-group-name: <workloadUID>` and annotation
   `kueue.x-k8s.io/pod-group-total-count: "<count>"`, and the Slurm plugin's `interlink.eu/gang-rank`
-  and `interlink.eu/gang-role` (member 0 of the first PodSet is the head), so the plugin's gang path
-  buffers the members and submits one `sbatch --nodes=<count>`. When the head names no launcher
+  and `interlink.eu/gang-role` (member 0 of the first PodSet is the head), so the plugin submits one
+  `sbatch --nodes=<count>`. When the head names no launcher
   (`interlink.eu/launcher`), the members also carry `interlink.eu/gang-end: all`: each runs its own
-  command to its end, as a JobSet's replicas do, instead of ending with the head. It answers the members before the
-  last with no job ID; the job ID is the last non-empty one. A plugin that lists `pod-group-create`
-  gets the members in one `/createPodGroup`, in rank order, and answers every one with the
-  job ID ([backends.md](backends.md) 3.3). Independent pods carry none of these
+  command to its end, as a JobSet's replicas do, instead of ending with the head. The members go in one `/createPodGroup`, in
+  rank order, and the plugin answers every one with the job ID ([backends.md](backends.md) 3.2). Independent pods carry none of these
   keys, and each member's answer names its own job. When the site refuses an independent member
   for now (a 503, such as a per-user job limit), the members it took stay: the rest are recorded
   as ranks without a `podUID`, each later poll creates them in rank order, the request's reason
@@ -762,13 +759,12 @@ and `<count>` below is the total of every PodSet's count:
   volume becomes a projected one), as the virtual kubelet builds it; the API server hands each
   container the data of the volumes it mounts, and the plugin writes them.
 
-A `/create` that fails makes the executor `/delete` the members created so far, which also drops
-the ones a pod group buffers; a `/createPodGroup` that fails, or answers other than one job for
-every member in rank order, makes it `/delete` them all, except a 404 from an API server without
-the route, after which the members go to `/create`. A 503 leaves the request waiting, with the
+A `/create` that fails makes the executor `/delete` the members created so far; a
+`/createPodGroup` that fails, or answers other than one job for every member in rank order, makes
+it `/delete` them all. A 503 leaves the request waiting, with the
 plugin's text as message and a heartbeat; a 400, 403 or 422 refuses it (`Accepted=False`) with
 the plugin's text; anything else leaves it waiting without a heartbeat ([backends.md](backends.md)
-3.4).
+3.3).
 
 `/status` sends every created member with `status.phase` `Pending` until a rank ran, then
 `Running`: the API server asks the plugin again only for pods in one of those phases. Values of

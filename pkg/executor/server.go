@@ -1,11 +1,10 @@
 // Package executor is the kueue-offload executor. It runs the OffloadRequests
 // that the offload controller, an admission check controller, creates in its
 // namespace for the Kueue Workloads to run at its site: it turns a request's
-// PodSets into member pods and sends each to an interLink API server's /create,
-// as a virtual kubelet sends a pod, so the plugin behind it runs them (one pod:
-// one job; several: one job of a pod group, or one job each for independent
-// pods). A plugin that lists pod-group-create gets a pod group's members in one
-// /createPodGroup instead. On every poll it maps the members' /status to the
+// PodSets into member pods and sends them to an interLink API server, so the
+// plugin behind it runs them: a single pod or independent pods each to /create,
+// as a virtual kubelet sends a pod, one job each; the members of a pod group in
+// one /createPodGroup, one job. On every poll it maps the members' /status to the
 // request's status, and once the request is deleted it deletes the members and
 // removes what it made for them. What it keeps about a request lives in the
 // request's status.
@@ -376,10 +375,6 @@ func (d *Executor) submit(ctx context.Context, q *v1alpha1.OffloadRequest) *refu
 	if aerr := d.checkShape(ctx, req); aerr != nil {
 		return aerr
 	}
-	groupCall, aerr := d.createsPodGroup(ctx, req)
-	if aerr != nil {
-		return aerr
-	}
 	reverse, aerr := d.reverseTunnel(req)
 	if aerr != nil {
 		return aerr
@@ -414,62 +409,44 @@ func (d *Executor) submit(ctx context.Context, q *v1alpha1.OffloadRequest) *refu
 		creates = append(creates, create)
 	}
 
-	// The members go in rank order. A plugin that runs a pod group as one job
-	// answers the members before the last with no job ID, or takes them all in
-	// one /createPodGroup; independent members each get their own job.
-	group := podGroup(req)
+	// A pod group goes in one /createPodGroup, in rank order, as one job;
+	// independent members each get their own job.
 	ranks := make([]v1alpha1.RankStatus, count)
-	var jobIDs []string
-	pending, pendingMessage := 0, ""
-	if groupCall {
-		jobID, aerr := d.createPodGroup(ctx, req, members, creates)
-		if aerr != nil {
-			return aerr
-		}
-		groupCall = jobID != ""
-		if groupCall {
-			jobIDs = append(jobIDs, jobID)
-		}
-	}
-	for i, create := range creates {
+	for i := range ranks {
 		ranks[i] = v1alpha1.RankStatus{Rank: int32(i), State: v1alpha1.RankQueued}
-		if groupCall {
-			ranks[i].PodUID = string(members[i].UID)
-			continue
-		}
-		if pending > 0 {
-			continue
-		}
-		res, err := d.InterLink.Create(ctx, req.WorkloadUID, create)
-		if err != nil {
-			aerr := createRefusal(err)
-			if !group && i > 0 && !aerr.permanent && !aerr.unreachable {
-				// The independent members the site took stay: the others wait for it,
-				// so that a per-user job limit does not cancel the ranks it let in.
-				pending, pendingMessage = count-i, aerr.msg
-				continue
-			}
-			d.deleteMembersQuietly(ctx, req.WorkloadUID, members[:i+1])
+	}
+	var jobID string
+	pending, pendingMessage := 0, ""
+	if podGroup(req) {
+		if jobID, aerr = d.createPodGroup(ctx, req, members, creates); aerr != nil {
 			return aerr
 		}
-		ranks[i].PodUID = string(members[i].UID)
-		if res.PodJID != "" {
-			jobIDs = append(jobIDs, res.PodJID)
-			if !group {
-				ranks[i].JobID = res.PodJID
-			}
+		for i := range ranks {
+			ranks[i].PodUID = string(members[i].UID)
 		}
-	}
-	jobID := ""
-	switch {
-	case group && len(jobIDs) > 0:
-		jobID = jobIDs[len(jobIDs)-1]
-	case !group && len(jobIDs) == count-pending:
+	} else {
+		var jobIDs []string
+		for i, create := range creates {
+			res, err := d.InterLink.Create(ctx, req.WorkloadUID, create)
+			if err != nil {
+				aerr := createRefusal(err)
+				if i > 0 && !aerr.permanent && !aerr.unreachable {
+					// The members the site took stay: the others wait for it, so
+					// that a per-user job limit does not cancel the ranks it let in.
+					pending, pendingMessage = count-i, aerr.msg
+					break
+				}
+				d.deleteMembersQuietly(ctx, req.WorkloadUID, members[:i+1])
+				return aerr
+			}
+			if res.PodJID == "" {
+				d.deleteMembersQuietly(ctx, req.WorkloadUID, members[:i+1])
+				return transientError("the job of workload %s was not submitted: the plugin gave rank %d no job ID", req.WorkloadUID, i)
+			}
+			ranks[i].PodUID, ranks[i].JobID = string(members[i].UID), res.PodJID
+			jobIDs = append(jobIDs, res.PodJID)
+		}
 		jobID = jobIDList(jobIDs)
-	}
-	if jobID == "" {
-		d.deleteMembersQuietly(ctx, req.WorkloadUID, members)
-		return transientError("the job of workload %s was not submitted: the plugin gave no job ID", req.WorkloadUID)
 	}
 
 	st := &q.Status
@@ -595,16 +572,9 @@ func (d *Executor) memberCreate(req jobRequest, refs []podRefs, reverse *shadow.
 // createPodGroup sends the members of a pod group in one /createPodGroup call,
 // in rank order, and returns the group's job ID. A failed call deletes the
 // members, as a failed /create does, and so does an answer that is not one
-// entry per member, in rank order, all with the same job ID. It returns no job
-// ID and no refusal when the call answers 404: the plugin lists
-// pod-group-create, but the API server in front of it has no such route and
-// submitted nothing, so the members go to /create one by one.
+// entry per member, in rank order, all with the same job ID.
 func (d *Executor) createPodGroup(ctx context.Context, req jobRequest, members []*v1.Pod, creates []commonIL.PodCreateRequests) (string, *refusal) {
 	res, err := d.InterLink.CreatePodGroup(ctx, req.WorkloadUID, commonIL.PodGroupCreateRequests{GroupUID: req.WorkloadUID, Pods: creates})
-	if pluginCode(err) == http.StatusNotFound {
-		log.L.Warning("executor: workload ", req.WorkloadUID, ": the interLink API server has no /createPodGroup, the members go to /create")
-		return "", nil
-	}
 	if err != nil {
 		d.deleteMembersQuietly(ctx, req.WorkloadUID, members)
 		return "", createRefusal(err)
@@ -730,7 +700,7 @@ func createRefusal(err error) *refusal {
 }
 
 // deleteMembers sends /delete for every member: the plugin cancels the job unless
-// it ended, drops members it buffers for a pod group, and removes their files.
+// it ended, and removes their files.
 func (d *Executor) deleteMembers(ctx context.Context, session string, members []*v1.Pod) error {
 	var errs []error
 	for _, m := range members {

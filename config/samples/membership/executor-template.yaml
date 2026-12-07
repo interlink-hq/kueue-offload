@@ -87,7 +87,6 @@ data:
         ScancelPath: /usr/local/bin/ssh-shim scancel
         ContainerRuntime: singularity
         GangSchedulingEnabled: true
-        GangTimeout: 10m
     ---
     apiVersion: apps/v1
     kind: Deployment
