@@ -60,10 +60,9 @@ func (p *Provider) httpClient() *http.Client {
 // for from the executor of the pod's namespace (executorapi.GetLogsPath). An
 // answer of 404 is NotFound and another 4xx InvalidInput, which the kubelet API
 // answers with 404 and 400: kubectl prints the executor's message, for example
-// that the container waits to start. An init container the job does not run
-// (executorapi.DisableOffloadInitContainersAnnotation) has an empty log, as a
-// kubelet's container that wrote nothing, so that kubectl logs --all-containers
-// shows the others.
+// that the container waits to start. A container of the pod that the job does
+// not run (jobRunsContainer) has an empty log, as a kubelet's container that
+// wrote nothing, so that kubectl logs --all-containers shows the others.
 func (p *Provider) GetContainerLogs(ctx context.Context, namespace, podName, container string, opts vkapi.ContainerLogOpts) (io.ReadCloser, error) {
 	if opts.Previous {
 		return nil, errdefs.InvalidInput("an offloaded container has no previous instance")
@@ -72,8 +71,7 @@ func (p *Provider) GetContainerLogs(ctx context.Context, namespace, podName, con
 	if err != nil {
 		return nil, err
 	}
-	if executorapi.DisabledInitContainers(pod.Annotations)[container] &&
-		slices.ContainsFunc(pod.Spec.InitContainers, func(c corev1.Container) bool { return c.Name == container }) {
+	if hasContainer(pod.Spec, container) && !jobRunsContainer(pod, wl, container) {
 		return io.NopCloser(strings.NewReader("")), nil
 	}
 	q := url.Values{}
@@ -134,6 +132,30 @@ func (p *Provider) baseURL(cfg *v1alpha1.OffloadConfig, namespace string) string
 		port = defaultExecutorPort
 	}
 	return fmt.Sprintf("http://%s.%s.svc:%d", svc, namespace, port)
+}
+
+// jobRunsContainer reports whether the job runs container of pod, which has it:
+// not an init container that executorapi.DisableOffloadInitContainersAnnotation
+// names, nor one that no PodSet template of the Workload has, which a webhook
+// added to the pod after the Workload was made.
+func jobRunsContainer(pod *corev1.Pod, wl *kueue.Workload, container string) bool {
+	named := func(c corev1.Container) bool { return c.Name == container }
+	if slices.ContainsFunc(pod.Spec.InitContainers, named) && executorapi.DisabledInitContainers(pod.Annotations)[container] {
+		return false
+	}
+	for _, ps := range wl.Spec.PodSets {
+		if hasContainer(ps.Template.Spec, container) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasContainer reports whether spec has an init container or a container named
+// name.
+func hasContainer(spec corev1.PodSpec, name string) bool {
+	named := func(c corev1.Container) bool { return c.Name == name }
+	return slices.ContainsFunc(spec.InitContainers, named) || slices.ContainsFunc(spec.Containers, named)
 }
 
 // member resolves the pod podName on a virtual node to its Workload and the

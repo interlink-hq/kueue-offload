@@ -174,11 +174,13 @@ func TestLogsFromTheNamespaceExecutor(t *testing.T) {
 	}
 }
 
-// An init container the job does not run has an empty log, without asking the
-// executor, so that kubectl logs --all-containers shows the others' logs.
-func TestLogsOfInitContainerNotRun(t *testing.T) {
+// A container of the pod that the job does not run has an empty log, without
+// asking the executor, so that kubectl logs --all-containers shows the others'
+// logs: an init container the annotation names, and one a webhook added to the
+// pod after the Workload was made, which no PodSet template has.
+func TestLogsOfContainerNotRun(t *testing.T) {
 	pod := testPod("train-1", "1")
-	pod.Annotations[executorapi.DisableOffloadInitContainersAnnotation] = "agent-injector, fetch"
+	pod.Annotations[executorapi.DisableOffloadInitContainersAnnotation] = "fetch"
 	pod.Spec.InitContainers = append(pod.Spec.InitContainers, corev1.Container{Name: "agent-injector"})
 	var calls []apiCall
 	called := false
@@ -193,12 +195,16 @@ func TestLogsOfInitContainerNotRun(t *testing.T) {
 			t.Errorf("%s: log %q, executor called %v, want an empty log without a call", ctr, b, called)
 		}
 	}
-	// A name the annotation lists that is no init container of the pod goes to
-	// the executor, which says what it has.
+	// The annotation drops init containers only: a container it names goes to the
+	// executor, and so does a name the pod does not have, for the executor to say
+	// what it has.
 	pod.Annotations[executorapi.DisableOffloadInitContainersAnnotation] = "main"
 	p.Reader = fakeClient(t, &calls, pod, testWorkload(), testConfig())
-	if _, err := p.GetContainerLogs(context.Background(), testNS, "train-1", "main", vkapi.ContainerLogOpts{}); err == nil || !called {
-		t.Errorf("container main: error %v, executor called %v, want the executor asked", err, called)
+	for _, ctr := range []string{"main", "nosuch"} {
+		called = false
+		if _, err := p.GetContainerLogs(context.Background(), testNS, "train-1", ctr, vkapi.ContainerLogOpts{}); err == nil || !called {
+			t.Errorf("container %s: error %v, executor called %v, want the executor asked", ctr, err, called)
+		}
 	}
 }
 

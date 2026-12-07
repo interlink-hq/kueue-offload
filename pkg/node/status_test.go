@@ -56,8 +56,16 @@ func testPod(name string, rank string) *corev1.Pod {
 	}
 }
 
+// testWorkload is the Workload of testPod: one PodSet whose template has the
+// pod's containers.
 func testWorkload() *kueue.Workload {
-	return &kueue.Workload{ObjectMeta: metav1.ObjectMeta{Name: testWL, Namespace: testNS, UID: "uid-wl"}}
+	pod := testPod("", "")
+	return &kueue.Workload{
+		ObjectMeta: metav1.ObjectMeta{Name: testWL, Namespace: testNS, UID: "uid-wl"},
+		Spec: kueue.WorkloadSpec{PodSets: []kueue.PodSet{{
+			Name: "main", Count: 2, Template: corev1.PodTemplateSpec{Spec: pod.Spec},
+		}}},
+	}
 }
 
 // testRequest is a request of two members in one PodSet whose template gives
