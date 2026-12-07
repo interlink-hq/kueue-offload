@@ -5,6 +5,8 @@
 // /healthz.
 package executorapi
 
+import "strings"
+
 // GetLogsPath is the executor's log route. It answers the logs of one
 // container of one member of a Workload's live job, or of every member.
 const GetLogsPath = "/getLogs"
@@ -55,3 +57,21 @@ const IndependentPodsAnnotation = "offload.interlink.eu/independent-pods"
 // the executor's AutomountServiceAccountToken is set, that token never leaves the
 // cluster.
 const ServiceAccountTokenAnnotation = "offload.interlink.eu/service-account-token"
+
+// DisableOffloadInitContainersAnnotation names, comma separated, init containers
+// of the template that the job does not run, as the virtual kubelet reads it. The
+// virtual kubelet runs them on the cluster, in the pod's shadow; here they run
+// nowhere, since the pod never leaves its gate.
+const DisableOffloadInitContainersAnnotation = "interlink.eu/disable-offload-init-containers"
+
+// DisabledInitContainers is the set of init containers that annotations name in
+// DisableOffloadInitContainersAnnotation.
+func DisabledInitContainers(annotations map[string]string) map[string]bool {
+	names := map[string]bool{}
+	for _, name := range strings.Split(annotations[DisableOffloadInitContainersAnnotation], ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			names[name] = true
+		}
+	}
+	return names
+}

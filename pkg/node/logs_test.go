@@ -17,6 +17,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/virtual-kubelet/virtual-kubelet/errdefs"
 	vkapi "github.com/virtual-kubelet/virtual-kubelet/node/api"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apiserver/pkg/authentication/authenticator"
 	"k8s.io/apiserver/pkg/authentication/user"
@@ -170,6 +171,34 @@ func TestLogsFromTheNamespaceExecutor(t *testing.T) {
 	}
 	if _, err := p.GetContainerLogs(context.Background(), testNS, "train-2", "main", vkapi.ContainerLogOpts{}); !errdefs.IsNotFound(err) || called {
 		t.Errorf("pod labelled for another node: error %v, executor called %v, want NotFound without a call", err, called)
+	}
+}
+
+// An init container the job does not run has an empty log, without asking the
+// executor, so that kubectl logs --all-containers shows the others' logs.
+func TestLogsOfInitContainerNotRun(t *testing.T) {
+	pod := testPod("train-1", "1")
+	pod.Annotations[executorapi.DisableOffloadInitContainersAnnotation] = "agent-injector, fetch"
+	pod.Spec.InitContainers = append(pod.Spec.InitContainers, corev1.Container{Name: "agent-injector"})
+	var calls []apiCall
+	called := false
+	p := &Provider{Reader: fakeClient(t, &calls, pod, testWorkload(), testConfig()),
+		executorURL: func(*v1alpha1.OffloadConfig, string) string { called = true; return "http://127.0.0.1:1" }}
+	for _, ctr := range []string{"agent-injector", "fetch"} {
+		r, err := p.GetContainerLogs(context.Background(), testNS, "train-1", ctr, vkapi.ContainerLogOpts{Follow: true})
+		if err != nil {
+			t.Fatalf("%s: %v", ctr, err)
+		}
+		if b, _ := io.ReadAll(r); len(b) != 0 || called {
+			t.Errorf("%s: log %q, executor called %v, want an empty log without a call", ctr, b, called)
+		}
+	}
+	// A name the annotation lists that is no init container of the pod goes to
+	// the executor, which says what it has.
+	pod.Annotations[executorapi.DisableOffloadInitContainersAnnotation] = "main"
+	p.Reader = fakeClient(t, &calls, pod, testWorkload(), testConfig())
+	if _, err := p.GetContainerLogs(context.Background(), testNS, "train-1", "main", vkapi.ContainerLogOpts{}); err == nil || !called {
+		t.Errorf("container main: error %v, executor called %v, want the executor asked", err, called)
 	}
 }
 

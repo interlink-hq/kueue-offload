@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -59,7 +60,10 @@ func (p *Provider) httpClient() *http.Client {
 // for from the executor of the pod's namespace (executorapi.GetLogsPath). An
 // answer of 404 is NotFound and another 4xx InvalidInput, which the kubelet API
 // answers with 404 and 400: kubectl prints the executor's message, for example
-// that the container waits to start.
+// that the container waits to start. An init container the job does not run
+// (executorapi.DisableOffloadInitContainersAnnotation) has an empty log, as a
+// kubelet's container that wrote nothing, so that kubectl logs --all-containers
+// shows the others.
 func (p *Provider) GetContainerLogs(ctx context.Context, namespace, podName, container string, opts vkapi.ContainerLogOpts) (io.ReadCloser, error) {
 	if opts.Previous {
 		return nil, errdefs.InvalidInput("an offloaded container has no previous instance")
@@ -67,6 +71,10 @@ func (p *Provider) GetContainerLogs(ctx context.Context, namespace, podName, con
 	pod, wl, cfg, err := p.member(ctx, namespace, podName)
 	if err != nil {
 		return nil, err
+	}
+	if executorapi.DisabledInitContainers(pod.Annotations)[container] &&
+		slices.ContainsFunc(pod.Spec.InitContainers, func(c corev1.Container) bool { return c.Name == container }) {
+		return io.NopCloser(strings.NewReader("")), nil
 	}
 	q := url.Values{}
 	q.Set(executorapi.LogsWorkloadUID, string(wl.UID))

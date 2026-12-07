@@ -653,11 +653,12 @@ or mark the owner independent.
 ### How the executor builds the members
 
 The executor expands each PodSet into `count` member pods that exist only in its memory and sends
-each to `/create`, in rank order. Each template first gets the request's `ownerAnnotations` it
+them in rank order: a pod group's in one `/createPodGroup`, any other member to `/create`. Each template first gets the request's `ownerAnnotations` it
 does not set itself, and then loses the init containers that its
 `interlink.eu/disable-offload-init-containers` names (comma separated, as the virtual kubelet reads
 it) and the volumes that only they mount. The virtual kubelet runs them on the cluster, in the
-shadow; here they run nowhere (the pod on the virtual node shows them terminated). A site sets it
+shadow; here they run nowhere (the pod on the virtual node shows them terminated, and their log,
+which the node answers without asking the executor, is empty). A site sets it
 by admission policy for an
 init container that cluster policies inject into every pod and that breaks the site's container
 hooks. Members are numbered across the PodSets in request order,

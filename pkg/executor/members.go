@@ -56,22 +56,11 @@ const (
 	GangEndAll        = "all"
 )
 
-// DisableOffloadInitContainersAnnotation names, comma separated, init containers
-// of the template that the job does not run, as the virtual kubelet reads it. The
-// virtual kubelet runs them on the cluster, in the pod's shadow; here they run
-// nowhere, since the pod never leaves its gate.
-const DisableOffloadInitContainersAnnotation = "interlink.eu/disable-offload-init-containers"
-
 // dropDisabledInitContainers removes from tmpl the init containers that its
-// DisableOffloadInitContainersAnnotation names, and the volumes that only they
+// executorapi.DisableOffloadInitContainersAnnotation names, and the volumes that only they
 // mount, as the virtual kubelet leaves them out of the pod it sends.
 func dropDisabledInitContainers(tmpl *v1.PodTemplateSpec) {
-	names := map[string]bool{}
-	for _, name := range strings.Split(tmpl.Annotations[DisableOffloadInitContainersAnnotation], ",") {
-		if name = strings.TrimSpace(name); name != "" {
-			names[name] = true
-		}
-	}
+	names := executorapi.DisabledInitContainers(tmpl.Annotations)
 	if len(names) == 0 {
 		return
 	}
