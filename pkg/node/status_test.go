@@ -405,6 +405,31 @@ func TestPodStatusInitFromSite(t *testing.T) {
 	}
 }
 
+// A container the plugin reports terminated without a reason gets a kubelet's,
+// so that kubectl shows Completed or Error, not ExitCode:0.
+func TestPodStatusTerminatedReasons(t *testing.T) {
+	q := testRequest(cond(v1alpha1.OffloadRequestFinished, v1alpha1.OffloadRequestSucceeded))
+	q.Status.Ranks = []v1alpha1.RankStatus{{Rank: 0, PodUID: "m0", State: v1alpha1.RankCompleted,
+		InitContainers: []corev1.ContainerStatus{exited("fetch", 0)},
+		Containers:     []corev1.ContainerStatus{exited("main", 0), exited("metrics", 3)}}}
+	st := podStatus(testPod("train-0", "0"), testWorkload(), q, 0, testHostIP, t2)
+	for _, c := range []struct {
+		cs   corev1.ContainerStatus
+		want string
+	}{{st.InitContainerStatuses[0], "Completed"}, {st.ContainerStatuses[0], "Completed"}, {st.ContainerStatuses[1], "Error"}} {
+		if tm := c.cs.State.Terminated; tm == nil || tm.Reason != c.want {
+			t.Errorf("container %s %+v, want reason %s", c.cs.Name, c.cs.State, c.want)
+		}
+	}
+
+	// The site's own reason stays.
+	q.Status.Ranks[0].Containers[1].State.Terminated.Reason = "OOMKilled"
+	st = podStatus(testPod("train-0", "0"), testWorkload(), q, 0, testHostIP, t2)
+	if r := st.ContainerStatuses[1].State.Terminated.Reason; r != "OOMKilled" {
+		t.Errorf("reason %q, want the site's OOMKilled", r)
+	}
+}
+
 // Ranks are numbered across the request's PodSets in order.
 func TestRankTemplate(t *testing.T) {
 	q := testRequest()

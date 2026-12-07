@@ -84,7 +84,29 @@ func podStatus(pod *corev1.Pod, wl *kueue.Workload, q *v1alpha1.OffloadRequest, 
 	default:
 		runningStatus(st, pod, q, rank, now)
 	}
+	terminatedReasons(st)
 	return *st
+}
+
+// terminatedReasons gives a terminated container without a reason, as a plugin
+// reports one, the reason a kubelet gives: Completed for exit code 0, else Error,
+// so that kubectl shows Completed, not ExitCode:0.
+func terminatedReasons(st *corev1.PodStatus) {
+	for _, list := range [][]corev1.ContainerStatus{st.InitContainerStatuses, st.ContainerStatuses} {
+		for i := range list {
+			if t := list[i].State.Terminated; t != nil && t.Reason == "" {
+				t.Reason = exitReason(t.ExitCode)
+			}
+		}
+	}
+}
+
+// exitReason is a kubelet's reason for a container that exited with code.
+func exitReason(code int32) string {
+	if code == 0 {
+		return "Completed"
+	}
+	return "Error"
 }
 
 // started reports whether q's job started at the site.
@@ -421,14 +443,10 @@ func runningContainer(ctr corev1.Container, own *corev1.ContainerStatus, start m
 }
 
 func terminatedContainer(ctr corev1.Container, code int32, started, finished metav1.Time) corev1.ContainerStatus {
-	reason := "Completed"
-	if code != 0 {
-		reason = "Error"
-	}
 	return corev1.ContainerStatus{
 		Name: ctr.Name, Image: ctr.Image, Started: ptr.To(false),
 		State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
-			ExitCode: code, Reason: reason, StartedAt: started, FinishedAt: finished,
+			ExitCode: code, Reason: exitReason(code), StartedAt: started, FinishedAt: finished,
 		}},
 	}
 }
