@@ -26,13 +26,12 @@ import (
 
 // Event reasons on the Workload.
 const (
-	EventSubmitted           = "Submitted"
-	EventRunning             = "Running"
-	EventCompleted           = "Completed"
-	EventFailed              = "Failed"
-	EventRetry               = "Retry"
-	EventRejected            = "Rejected"
-	EventExecutorUnreachable = "ExecutorUnreachable"
+	EventSubmitted = "Submitted"
+	EventRunning   = "Running"
+	EventCompleted = "Completed"
+	EventFailed    = "Failed"
+	EventRetry     = "Retry"
+	EventRejected  = "Rejected"
 )
 
 // NextAttemptAnnotation on a Workload of Kueue's pod integration whose attempt
@@ -234,12 +233,11 @@ func (r *WorkloadReconciler) sync(ctx context.Context, s site, wl *kueue.Workloa
 		return r.retry(ctx, s, wl, st, owner, q, fmt.Sprintf("%s queued for longer than %s", job, s.maxQueueTime))
 	}
 
-	msg, event, eventType := progress(q, wl.Namespace), "", corev1.EventTypeNormal
+	// A silence shorter than executorLostTimeout says nothing: an executor writes its
+	// heartbeat once per poll, after that poll's site calls, which may take minutes.
+	msg, event := progress(q, wl.Namespace), ""
 	if meta.IsStatusConditionTrue(conds, v1alpha1.OffloadRequestAdmitted) && !meta.IsStatusConditionTrue(conds, v1alpha1.OffloadRequestStagingOut) {
 		event = EventRunning
-	}
-	if silent >= 2*s.pollInterval {
-		msg, event, eventType = unanswered, EventExecutorUnreachable, corev1.EventTypeWarning
 	}
 	next := kueue.AdmissionCheckState{Name: name, State: kueue.CheckStatePending, Message: msg}
 	if st.State == kueue.CheckStateReady || q.JobStarted() {
@@ -250,7 +248,7 @@ func (r *WorkloadReconciler) sync(ctx context.Context, s site, wl *kueue.Workloa
 		return ctrl.Result{}, err
 	}
 	if wrote && event != "" {
-		r.Recorder.Eventf(wl, nil, eventType, event, "Sync", "%s", msg)
+		r.Recorder.Eventf(wl, nil, corev1.EventTypeNormal, event, "Sync", "%s", msg)
 	}
 	return ctrl.Result{RequeueAfter: s.pollInterval}, nil
 }

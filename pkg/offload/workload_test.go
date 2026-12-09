@@ -271,21 +271,19 @@ func TestReadyCarriesPodSetUpdates(t *testing.T) {
 	if st.State != kueue.CheckStateReady || !reflect.DeepEqual(st.PodSetUpdates, want) {
 		t.Fatalf("check %s with podSetUpdates %+v, want Ready with %+v", st.State, st.PodSetUpdates, want)
 	}
-	// Progress, an unreachable executor and the end change the message only.
+	// Progress and the end change the message only.
 	e.report(1, func(st *v1alpha1.OffloadRequestStatus) {
 		st.Message = "stage-out Job stage-out-0b6c-wl: 1 active"
 		e.condition(st, v1alpha1.OffloadRequestStagingOut, metav1.ConditionTrue, "StagingOut", "")
 	})
-	e.reconcile()
-	e.now = e.now.Add(time.Minute)
 	e.reconcile()
 	e.report(1, e.finished(true, ""))
 	e.reconcile()
 	if st := e.check("hpc-a"); st.State != kueue.CheckStateReady || st.Message != "job 123 completed" {
 		t.Errorf("check = %s %q", st.State, st.Message)
 	}
-	if n := e.readyWrites(); n != 4 {
-		t.Errorf("%d Ready writes, want running, staging out, unreachable and completed", n)
+	if n := e.readyWrites(); n != 3 {
+		t.Errorf("%d Ready writes, want running, staging out and completed", n)
 	}
 }
 
@@ -865,34 +863,32 @@ func TestFailureMessageIsBounded(t *testing.T) {
 	}
 }
 
-// Without a heartbeat the check says so after two poll intervals and goes to
-// Retry after executorLostTimeout, as MultiKueue's workerLostTimeout.
+// An executor writes its heartbeat once per poll, after that poll's site calls, which
+// may take minutes (a submit over ssh), so a silence shorter than
+// executorLostTimeout says nothing: the check keeps its message and no warning is
+// raised. At executorLostTimeout the check goes to Retry, as MultiKueue's
+// workerLostTimeout.
 func TestExecutorLostThenRetry(t *testing.T) {
 	e := newEnv(t)
 	e.submitted()
-	e.now = e.now.Add(29 * time.Second)
-	e.reconcile()
-	if st := e.check("hpc-a"); st.Message != "job 123 queued (Priority)" {
-		t.Fatalf("check message %q within two poll intervals", st.Message)
-	}
 	e.drainEvents()
-	e.now = e.now.Add(time.Second)
-	if res := e.reconcile(); res.RequeueAfter != 15*time.Second {
-		t.Errorf("requeue = %v", res.RequeueAfter)
+	beat := e.now
+	for _, after := range []time.Duration{30 * time.Second, 2 * time.Minute, 9*time.Minute + 59*time.Second} {
+		e.now = beat.Add(after)
+		if res := e.reconcile(); res.RequeueAfter != 15*time.Second {
+			t.Errorf("after %v: requeue = %v", after, res.RequeueAfter)
+		}
+		if st := e.check("hpc-a"); st.State != kueue.CheckStatePending || st.Message != "job 123 queued (Priority)" {
+			t.Fatalf("after %v without a heartbeat: check = %s %q, want Pending with the job's message", after, st.State, st.Message)
+		}
+		for _, ev := range e.drainEvents() {
+			if strings.HasPrefix(ev, "Warning ") {
+				t.Errorf("after %v without a heartbeat: event %q", after, ev)
+			}
+		}
 	}
 	want := "no executor answering in namespace alice since 2026-10-29T10:00:00Z"
-	if st := e.check("hpc-a"); st.State != kueue.CheckStatePending || st.Message != want {
-		t.Fatalf("check = %s %q, want Pending %q", st.State, st.Message, want)
-	}
-	if !hasEvent(e.drainEvents(), "Warning ExecutorUnreachable "+want) {
-		t.Errorf("no ExecutorUnreachable event")
-	}
-	e.now = e.now.Add(9 * time.Minute)
-	e.reconcile()
-	if st := e.check("hpc-a"); st.State != kueue.CheckStatePending {
-		t.Fatalf("check %s before executorLostTimeout", st.State)
-	}
-	e.now = e.now.Add(30 * time.Second)
+	e.now = beat.Add(10 * time.Minute)
 	e.reconcile()
 	st := e.check("hpc-a")
 	if st.State != kueue.CheckStateRetry || st.Message != want {

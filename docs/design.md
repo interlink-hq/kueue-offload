@@ -220,8 +220,7 @@ The check messages: `StagingOut`: `job N ended, staging out: <message>`; `Admitt
 running on <node> since <start>`; `QuotaReserved`: `job N queued (<reason>): <message>`;
 `StagingIn`: `staging in: <message>`; a reason or message and no condition: `waiting to submit
 (<reason>): <message>`; `Accepted`: `accepted by the executor in namespace X`; nothing yet:
-`waiting for the executor in namespace X`. With no heartbeat for twice `pollInterval` the message is
-`no executor answering in namespace X since <time>` instead. A live request is looked at again every
+`waiting for the executor in namespace X`. A live request is looked at again every
 `pollInterval`, and on every change of it.
 
 The account is the ClusterQueue's label `hpc.interlink.eu/account`, which the membership controller
@@ -269,8 +268,7 @@ Check state writes are server-side apply patches of `status.admissionChecks` (a 
 happens only when the state or the message changed, and `lastTransitionTime` moves only with the
 state; a `Ready` write also carries the `podSetUpdates` ([The check goes Ready when the job
 starts](#the-check-goes-ready-when-the-job-starts)). Events on the Workload: `Submitted` for each
-attempt, `Running` when a job runs or moves node, `Completed`, `Failed`, `Retry`, `Rejected`, and `ExecutorUnreachable` when the
-heartbeat stops.
+attempt, `Running` when a job runs or moves node, `Completed`, `Failed`, `Retry` and `Rejected`.
 
 ## The OffloadWorker
 
@@ -422,10 +420,12 @@ each rule.
 ### Executor heartbeat
 
 `lastSyncTime` (the request's creation before the first one) tells the controller that an
-executor answers in the namespace. With none for twice the OffloadConfig's `pollInterval` the
-check message says `no executor answering in namespace X since <time>`; with none for
-`executorLostTimeout` the check goes to `Retry`, as MultiKueue's `workerLostTimeout`. Executors
-therefore poll at least every `pollInterval` (`Executor.PollInterval`). An executor that cannot
+executor answers in the namespace. With none for `executorLostTimeout` the check goes to `Retry`
+with `no executor answering in namespace X since <time>`, as MultiKueue's `workerLostTimeout`. A
+shorter silence says nothing: an executor writes its heartbeat once per poll, after that poll's
+site calls, and those may take minutes (a submit over ssh). So an executor's poll interval
+(`Executor.PollInterval`) plus the site calls of one poll must stay well under
+`executorLostTimeout`. An executor that cannot
 reach the interLink API server or the plugin writes no heartbeat, so such a failure also ends in
 `Retry`. Polls stop once the job finished or was lost. Only the site's facts make a check inactive
 ([Admission check](#admission-check)), never one tenant's executor.
@@ -541,7 +541,7 @@ InterLink:
   URL: http://127.0.0.1:3000   # the interLink API server
 Executor:
   Namespace: ""            # empty: read from the ServiceAccount namespace file
-  PollInterval: 15s        # the default; at most the OffloadConfig's pollInterval
+  PollInterval: 15s        # the default; with a poll's site calls, well under executorLostTimeout
   KubernetesAPI:           # the API server as a job reaches it; empty Host: not set
     Host: ""
     Port: ""

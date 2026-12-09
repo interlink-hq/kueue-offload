@@ -41,8 +41,9 @@ type ExecutorConfig struct {
 	// Empty: the namespace of its ServiceAccount.
 	Namespace string `yaml:"Namespace"`
 	// PollInterval is how often the executor reads the state of each job and
-	// writes it, with its heartbeat, to the job's OffloadRequest. It must not be
-	// longer than the OffloadConfig's pollInterval. Empty: 15s.
+	// writes it, with its heartbeat, to the job's OffloadRequest; with the poll's
+	// site calls it must stay well under the OffloadConfig's executorLostTimeout.
+	// Empty: 15s.
 	PollInterval string `yaml:"PollInterval"`
 	// KubernetesAPI is where a job that carries a ServiceAccount token reaches the API
 	// server, through its reverse tunnel: the address the kubelet would have put in

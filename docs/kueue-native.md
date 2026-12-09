@@ -182,9 +182,9 @@ replaces the fourth, the garbage collector:
 - a Workload reconciler that runs the state machine below.
 
 Per-user executor health stays on the namespace ([Executor health](design.md#executor-health)). An executor writes `Accepted` on each
-OffloadRequest it takes and a heartbeat (`lastSyncTime`) on every poll. While no executor
-answers, the check stays `Pending` with "no executor answering in namespace X", and
-`executorLostTimeout`, MultiKueue's `workerLostTimeout`, applies to the heartbeat.
+OffloadRequest it takes and a heartbeat (`lastSyncTime`) on every poll. `executorLostTimeout`,
+MultiKueue's `workerLostTimeout`, applies to the heartbeat: without one for that long the check
+goes to `Retry` with "no executor answering in namespace X".
 
 One Deployment serves every AdmissionCheck with its `controllerName` and resolves each check's
 OffloadConfig separately, as Kueue's own check controllers do

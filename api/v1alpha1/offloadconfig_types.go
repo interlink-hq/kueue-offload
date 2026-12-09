@@ -36,11 +36,8 @@ type OffloadConfigSpec struct {
 	// +optional
 	ExecutorPort int32 `json:"executorPort,omitempty"`
 
-	// pollInterval is how often each executor is expected to report on its
-	// OffloadRequests (their lastSyncTime heartbeat), and how often the offload
-	// controller looks at a Workload whose request did not change. A request
-	// with no heartbeat for twice this long shows "no executor answering" in the
-	// check message.
+	// pollInterval is how often the offload controller looks at a Workload whose
+	// OffloadRequest did not change.
 	// +kubebuilder:default="15s"
 	// +optional
 	PollInterval *metav1.Duration `json:"pollInterval,omitempty"`
