@@ -4,16 +4,16 @@ kueue-offload runs a Workload on any batch system that has an interLink plugin, 
 This file covers what lies below the OffloadRequest of `kueue-native.md`: the executor, the plugin
 contract and its additions, a shared plugin at the site, and the place of the API server.
 
-Citations: paths with no prefix are in this repository. `slurm` is interlink-slurm-plugin on
-branch `feat/dispatch-agent` at b857430, which carries today's executor. `il` is interLink at
-ba9f7e85. `htc` is interlink-htcondor-plugin at 5f9ecdb. Kueue paths follow `kueue-native.md`
-(`0.16.9 path`). The examples use a site `hpc-a`, a project `proj42` and queues `debug` and `prod`.
+Citations: paths with no prefix are in this repository. `il` is interLink and `slurm` is
+interlink-slurm-plugin, both at tag 0.6.4-pre2. `htc` is interlink-htcondor-plugin at 5f9ecdb.
+Kueue paths follow `kueue-native.md` (`0.16.9 path`). The examples use a site `hpc-a`, a project
+`proj42` and queues `debug` and `prod`.
 
 ## Summary
 
-- The executor moves into this repository (`cmd/executor`, `pkg/executor`, `pkg/shadow`). It does
-  what a kubelet would do for the Workload's pods (references, tokens, downward API, shadow, logs)
-  and leaves the batch system to the plugin. It speaks only the interLink API.
+- The executor (`cmd/executor`, `pkg/executor`, `pkg/shadow`) does what a kubelet would do for the
+  Workload's pods (references, tokens, downward API, shadow, logs) and leaves the batch
+  system to the plugin. It speaks only the interLink API.
 - The interLink API server sits in front of every plugin: in the tenant pod for in-cluster use, at
   the site for the edge. The executor uses the same calls as the virtual kubelet, plus
   `/createPodGroup` where the plugin lists it.
@@ -26,6 +26,13 @@ ba9f7e85. `htc` is interlink-htcondor-plugin at 5f9ecdb. Kueue paths follow `kue
   a gang is refused, and a Workload marked `independent-pods` runs as one job per pod.
 - `/create` and `/createPodGroup` answer 503 for a transient refusal (submit limit, scheduler
   down) and 4xx for a permanent one.
+- interLink 0.6.4-pre2, API server and Slurm plugin, is the base. These parts need a proposed
+  Slurm plugin change:
+  - https://github.com/interlink-hq/interlink-slurm-plugin/pull/183: a coordination port per gang job, 6379 only for Ray.
+  - https://github.com/interlink-hq/interlink-slurm-plugin/pull/184: 503 and 400 from `/create` (3.3), and the Slurm state read exactly (3.4).
+  - https://github.com/interlink-hq/interlink-slurm-plugin/pull/185: `--tail` and `--limit-bytes` as the kubelet answers them (on 0.6.4-pre2 they return
+    one line or byte too many, and can panic), and a log followed on a network filesystem.
+  - https://github.com/interlink-hq/interlink-slurm-plugin/pull/186: the job's files and volume folders written on a network filesystem.
 
 ## 1. Components
 
@@ -36,61 +43,41 @@ OffloadRequest in the tenant namespace (kueue-native.md 3.2)
    |
 executor, tenant namespace, namespaced Role                       this repo, pkg/executor
    |  PodSets -> member pods in memory; Secrets, ConfigMaps, tokens, downward API;
-   |  stage Jobs; shadow Deployment; log relay to the virtual node; state
-   v  interLink API: /create (PodCreateRequests), /status, /getLogs, /delete, /pinglink
+   |  stage Jobs; shadow Deployment; logs for the virtual node; state
+   v  interLink API: /create, /createPodGroup, /status, /getLogs, /delete, /pinglink
 interLink API server, stock image                     in the tenant pod, or at the site (edge)
    v  interLink plugin contract
 plugin (Slurm, HTCondor, ...): job rendering, allocation, queue flags, submit limits
 ```
 
-Before the move the executor was the Slurm plugin process: `Executor.Enabled` added its HTTP
-routes to the plugin's mux (slurm `cmd/main.go:224-243`), and it called the plugin's functions in
-process, `createPod` (slurm `pkg/slurm/executor.go:422`) and `podStatuses` (`:649`). It also ran
-`squeue` and `scancel` itself (`:516`, `:579`) and read the plugin's job directories (`:824-840`,
-`executor_logs.go:228-243`). Another backend would have had to reimplement all of this. The
-executor now runs on its own in the tenant pod, takes OffloadRequests and keeps only `/getLogs`,
-which the offload controller's virtual node reads for `kubectl logs`, and `/healthz` (`design.md`,
-"Executor HTTP API").
+The executor runs on its own in the tenant pod and takes OffloadRequests. Over HTTP it serves only
+`/getLogs`, which the offload controller's virtual node calls for `kubectl logs`, and `/healthz`
+(`design.md`, "Executor HTTP API").
 
-### 1.2 What moves into pkg/executor
+One allocation takes one queue. The controller admits a Workload on one flavor only
+(`kueue-native.md` 3.1, `oneFlavor` in `pkg/offload/podsets.go`), and the executor refuses a pod
+group whose PodSets' expanded annotations differ, for a caller other than the controller
+(`validatePodSetsShareAllocation` in `pkg/executor/server.go`). With a site launcher, the executor
+also requires one image and command for every PodSet: the launcher starts the head's command on
+every rank (slurm `launcher.go`). The plugin cannot check this itself, because virtual kubelet
+gangs whose head and workers run different commands, such as a Ray cluster, rely on that.
 
-| Today (slurm `pkg/slurm/`) | Moves to | Change |
-| --- | --- | --- |
-| `executor.go`: routes, records, submit, job status, delete (`:185-191`, `:364-450`, `:623-750`, `:936-970`) | `pkg/executor/server.go` | `createPod`, `podStatuses`, `slurmJobState` and `scancel` become contract calls (1.4). `classifyCreateError` and `sbatchLaterRe` (`:456-476`) move to the plugin. `memberDirs`, `removeMembers` and `statusesFromFiles` (`:478-514`, `:824-840`) are removed: the plugin's `/status` and `/delete` own the job directory |
-| `executor_members.go`: `buildMember`, `withServiceAccountDir`, `mintTokens`, `fetchRefs`, `resolveEnv`, field and resource refs (`:80-168`, `:195-228`, `:276-313`, `:371-566`) | `pkg/executor/members.go` | `buildMember` no longer writes `--account`, `--partition` and `--qos` into `slurm-job.vk.io/flags` (`:110-117`); it appends the flavor's annotations instead (1.5). `retrievedPodData` (`:597`) becomes a PodCreateRequests builder, since the API server's `getData` splits the data per container (il `pkg/interlink/api/func.go:27-66`) |
-| single-pod downward identity (`:159-168`, `DownwardUIDAnnotation` `:232`, read at `:438`) | `members.go` | none |
-| `executor_staging.go` (`:107-337`) | `pkg/executor/staging.go` | none: `Staging.Command` and its environment contract do not depend on Slurm |
-| `executor_state.go` | gone | the OffloadRequest status holds the job ID, the ranks and the shadow names (`kueue-native.md` section 6, step 6) |
-| `executor_auth.go` | gone | with the HTTP API it guarded (step 6) |
-| `executor_shadow.go`, `executor_reverse.go` | `pkg/executor/shadow.go`, `reverse.go` | none. The srun carrier finds the allocation by a job name that follows the Slurm plugin's naming (`executor_reverse.go:18-24`), so it stays a Slurm-only option; other backends use the ssh carrier |
-| `executor_logs.go`, `executor_logs_client.go` | `pkg/executor/logs.go`, read by the virtual node (`pkg/node/logs.go`) | each rank is read through `/getLogs` with `Follow` instead of from the plugin's files (`executor_logs.go:228-243`), so no shared filesystem is needed. The followed stream ends when every rank's stream ended and `/status` shows their containers terminated: the API server ends a stream it lost from the plugin as if it were complete (il `api/handler.go:242-245`). The 10 s quiet wait goes with the file reads; the plugin's `Follow` ends after the container's last write |
-| `executor_config.go`: Executor, Shadow and Staging blocks (`:14-160`) | `pkg/executor/config.go` | `SiteConfig` (`:55-61`) keeps `AllowedAccounts`. `LoginHost`, `User`, `Port`, `KeyFile` and `exportSiteEnv` (`:309`) stay in the plugin for its ssh shims, as an optional `Sites` block of at most one entry (slurm `pkg/slurm/site.go`), so the Shadow block names its login node and user itself and Staging gains `User` (default `Shadow.User`). The plugin's configuration sets `GangSchedulingEnabled` itself: the executor no longer turns it on (`:224-228`) |
-| `pkg/shadow` | `pkg/shadow` | none: it is the virtual kubelet's SSH shadow (slurm `pkg/shadow/render.go:17`) |
-
-Two checks move as well. `validatePodSetsShareAllocation` (`executor.go:336-361`) checks one
-partition and QOS for all PodSets; that half becomes the controller's rule of one flavor per
-Workload (`kueue-native.md` 3.1, `pkg/offload/podsets.go:138`). The executor still refuses a pod
-group whose PodSets' expanded annotations differ (`pkg/executor/server.go:247`), for a caller other
-than the controller. The name pattern for accounts and queues (`slurmNamePattern`,
-`:163`) moves to the plugin, which parses its own flags and answers 400. The launcher half (one
-image and command when a site launcher starts every rank, `:351-358`) stays in the executor. The
-plugin cannot apply it: a launcher starts the head's command on every rank by design (slurm
-`gang.go`, `emitSiteLauncher`), and virtual kubelet gangs whose head and workers run different
-commands, such as a Ray cluster, rely on that.
-
-### 1.3 What stays in a plugin
+### 1.2 What stays in a plugin
 
 - Rendering a pod as a job: the job script, resource translation, runtime and probes (slurm
   `prepare.go`, `Create.go`).
 - A gang as one allocation: the `/createPodGroup` handler that turns N group members into one
-  `sbatch --nodes=N` (slurm `podgroup.go`), rank placement and site launchers (`launcher.go`).
+  `sbatch --nodes=N` (slurm `podgroup.go`), rank placement and site launchers (`gang.go`,
+  `launcher.go`).
 - Queue and account flags, read from the plugin's own annotation (`slurm-job.vk.io/flags`, slurm
-  `prepare.go:1189`).
-- Detecting submit limits and an unreachable site: the stderr patterns now in the executor
-  (`executor.go:456`) move to `Create.go`, which answers 503 (3.3).
-- The transport to the site (ssh shims, sshfs), job directories and their cleanup.
+  `prepare.go`).
+- Detecting submit limits and an unreachable site, answered with 503 (3.3).
+- The transport to the site (ssh shims, sshfs), job directories and their cleanup, and the
+  plugin's own configuration, such as `GangSchedulingEnabled`. What a tenant may ask of a site
+  (`Sites`: `AllowedAccounts`, `Resources`, `AllowedFlags`) is the executor's own configuration
+  (`design.md`, "Configuration").
 
-### 1.4 How the executor drives a plugin
+### 1.3 How the executor drives a plugin
 
 Submit. The executor sends a pod group's members in one `POST /createPodGroup` (3.2) and keeps the
 group's job ID. A single pod and independent pods (3.5) go one `POST /create` each, with a
@@ -100,35 +87,44 @@ sends `POST /delete` for the members created so far.
 Status. The executor sends one `GET /status` with every member (name, namespace, UID, containers)
 and sets `status.phase` to `Pending` or `Running` on each one. The phase is required: the API
 server asks the plugin again only for pods that are running, pending or not yet cached (il
-`pkg/interlink/api/status.go:68-72`). A member sent without a phase would get its first cached
-answer forever. `rankState` (`executor.go:782-810`) maps each PodStatus to a rank unchanged, and
-the rules of 3.4 replace `squeue`.
+`pkg/interlink/api/status.go:117`). A member sent without a phase would get its first cached
+answer forever. `rankState` (`pkg/executor/server.go`) maps each PodStatus to a rank, and the
+job's state follows 3.4.
 
-Delete and logs. `POST /delete` and `GET /getLogs` are sent once per member.
+Delete and logs. `POST /delete` and `GET /getLogs` are sent once per member. Each rank's log is
+read through `/getLogs` with `Follow`, so no shared filesystem is needed. A followed stream ends
+when every rank's stream ended and `/status` shows their containers terminated, because the API
+server ends a stream it lost from the plugin as if it were complete (`ReqWithError` in il
+`api/handler.go`).
 
-Member UIDs. The API server takes only UUIDs as pod UIDs in `/getLogs` (il `api/logs.go:30`,
-`:39`), so member i's UID is a name-based UUID of the Workload UID and i, not `<workloadUID>-<i>`.
+Member UIDs. The API server takes only UUIDs as pod UIDs in `/getLogs` (il `api/logs.go:28`,
+`:37`), so member i's UID is a name-based UUID of the Workload UID and i, not `<workloadUID>-<i>`.
 
 Data. The executor resolves `env[].valueFrom` and `envFrom` before `/create`, as the virtual
-kubelet does (il `pkg/virtualkubelet/execute.go:1048`, `:1168`): the API server gives each container
-only the Secrets, ConfigMaps and projected volumes it mounts (il `api/func.go:76`).
+kubelet does (`resolveEnvRefs` and `resolveEnvFromRefs` in il `pkg/virtualkubelet/execute.go`):
+the API server gives each container only the Secrets, ConfigMaps and projected volumes it mounts
+(`retrieveData` in il `api/func.go`).
 
 Health. `/healthz` is the API server's `/pinglink`, which reaches the plugin.
 
-### 1.5 Kueue facts as plugin inputs
+Tunnels. The srun carrier of the reverse tunnel finds the allocation by a job name that follows
+the Slurm plugin's naming (`reverseJobName` in `pkg/executor/reverse.go`), so it is a Slurm-only
+option; other backends use the ssh carrier.
+
+### 1.4 Kueue facts as plugin inputs
 
 The controller knows the account, the flavor and the wall time. The plugin needs them in its own
-annotation syntax. Each OffloadConfig flavor gets `annotations` in place of `partition` and `qos`
-(`FlavorTarget`, `api/v1alpha1/offloadconfig_types.go:107-128`). The values are Go text/templates,
-as the membership executor template already is, and the controller expands them with `.Account`
-(the ClusterQueue's label `hpc.interlink.eu/account`, `pkg/offload/workload.go:401`),
-`.MaxExecSeconds` (the job's wall time: the Workload's `spec.maximumExecutionTimeSeconds`,
+annotation syntax. Each OffloadConfig flavor has `annotations` (`FlavorTarget` in
+`api/v1alpha1/offloadconfig_types.go`). The values are Go text/templates, as the membership
+executor template is, and the controller expands them with `.Account` (the ClusterQueue's label
+`hpc.interlink.eu/account`, read in `pkg/offload/workload.go`), `.MaxExecSeconds` (the job's wall
+time: the Workload's `spec.maximumExecutionTimeSeconds`,
 `0.16.9 apis/kueue/v1beta2/workload_types.go:77`, else the longest `interlink.eu/time-limit`
 (`HH:MM:SS`) of its PodSets, a template's value winning over the owner's; 0 when neither) and
 `.MaxExecMinutes` (the same in minutes, with the margin for Kueue's own limit that
-[design.md](design.md#offload-controller-behaviour) describes). The request's `spec.maximumExecutionTimeSeconds` carries
-that value, and a flavor's `maxExecutionTimeSeconds` bounds it: a longer job is rejected, since
-Kueue cannot choose a flavor by time.
+[design.md](design.md#offload-controller-behaviour) describes). The request's
+`spec.maximumExecutionTimeSeconds` carries that value, and a flavor's `maxExecutionTimeSeconds`
+bounds it: a longer job is rejected, since Kueue cannot choose a flavor by time.
 
 ```yaml
 spec:
@@ -141,39 +137,40 @@ spec:
         slurm-job.vk.io/flags: "--account={{.Account}} --qos=prod{{with .MaxExecMinutes}} --time={{.}}{{end}}"
 ```
 
-The executor appends each value after the template's own value for that key, separated by a space,
-as `buildMember` does for the flags today (`executor_members.go:110`). The site's options therefore
-come last. The executor still checks the account against `AllowedAccounts` (`executor.go:296`),
-and the site's associations remain the final check. The executor never parses the values. A
-PodSet none of whose admitted flavors is listed is rejected, since its job would carry no account.
+The executor appends each value after the template's own value for that key, separated by a
+space, so the site's options come last. The executor checks the account against its
+`AllowedAccounts`, and the site's associations remain the final check. The executor never parses
+the values. A PodSet none of whose admitted flavors is listed is rejected, since its job would
+carry no account.
 
-The OffloadRequest's PodSets carry `annotations` (`api/v1alpha1/offloadrequest_types.go`) where
-the executor's former API had `partition` and `qos`. The spec holds the expanded annotations of
-each PodSet, so `kubectl get offloadrequest -o yaml` shows the exact flags sent.
+The OffloadRequest's PodSets carry these `annotations` (`api/v1alpha1/offloadrequest_types.go`).
+The spec holds the expanded annotations of each PodSet, so `kubectl get offloadrequest -o yaml`
+shows the exact flags sent.
 
 ## 2. The plugin contract as it is
 
 | Call | Request | Answer |
 | --- | --- | --- |
-| `POST /create` | one RetrievedPodData: the pod plus each container's ConfigMaps, Secrets and projected volumes (il `pkg/interlink/types.go:89-98`). The API server builds it from PodCreateRequests (`types.go:15-30`, `api/create.go:74`, `:166-176`) | CreateStruct `{PodUID, PodJID}` (`types.go:60-65`) |
-| `GET /status` | a list of pods (`api/status.go:46-54`) | a list of PodStatus: name, UID, namespace, JID, `nodeName`, containers, initContainers (`types.go:36-55`) |
-| `GET /getLogs` | LogStruct: namespace, pod UID and name, container, and Opts (Tail, LimitBytes, Follow, SinceSeconds, SinceTime) (`types.go:103-136`) | text, streamed with Follow (`api/logs.go:152`) |
-| `POST /delete` | one pod (`api/delete.go:57`) | status code |
-| ping: `GET /status` with `[]` | sent by `/pinglink` (`api/ping.go:32-54`) | PingResponse `{status, resources, taints}` (`types.go:142-151`) |
+| `POST /create` | one RetrievedPodData: the pod plus each container's ConfigMaps, Secrets and projected volumes (il `pkg/interlink/types.go:93-102`). The API server builds it from PodCreateRequests (`types.go:15-30`, `CreateHandler` in `api/create.go`) | CreateStruct `{PodUID, PodJID}` (`types.go:64-69`) |
+| `GET /status` | a list of pods (`StatusHandler` in `api/status.go`) | a list of PodStatus: name, UID, namespace, JID, `nodeName`, `socketDir`, containers, initContainers (`types.go:36-59`) |
+| `GET /getLogs` | LogStruct: namespace, pod UID and name, container, and Opts (Tail, LimitBytes, Follow, SinceSeconds, SinceTime) (`types.go:128-161`) | text, streamed with Follow (`api/logs.go:174`) |
+| `POST /delete` | one pod (`api/delete.go:60`) | status code |
+| ping: `GET /status` with `[]` | sent by `/pinglink` (`api/ping.go:31-52`) | PingResponse `{status, resources, taints}` (`types.go:167-177`) |
 
-- `/create` has taken a single object since interLink 0.3.0 (commit f0754cbd). The list body
-  belongs to `/status`. The HTCondor plugin records the change (htc `handles.py:1462`).
-- `nodeName` and `socketDir`, which the reverse tunnel needs, are upstream (`types.go:46-54`,
-  interLink 0.6.4-pre2). The API server re-encodes statuses from its own PodStatus type
-  (`api/status.go:106-131`), so it must be 0.6.4-pre2 or later for `socketDir` to pass.
-- Errors. The API server forwards the plugin's status code (`api/handler.go:145`), but replaces
-  the body with HTML-escaped text that wraps it (`:170-176`) and forwards no headers. Only the
-  status code is a reliable signal.
-- Identity. The API server sends the plugin only `Content-Type` and the session header
-  (`api/handler.go:116-122`).
-- Cache. The API server keeps a pod's last status until `/delete` (`api/status.go:115-129`): a pod
-  the plugin stops reporting keeps its cached status, so a rank is seen missing only when the
-  plugin never reported it.
+- `/create` takes a single object; the list body belongs to `/status`. The HTCondor plugin reads
+  it so (htc `handles.py:1454-1480`).
+- `nodeName` and `socketDir`, which the reverse tunnel needs, are in PodStatus
+  (`types.go:45-54`). The API server re-encodes statuses from its own PodStatus type
+  (`api/status.go:184-203`), so it must be 0.6.4-pre2 or later for `socketDir` to pass.
+- Errors. The API server forwards the plugin's status code, but replaces the body with
+  HTML-escaped text that wraps it, and forwards no headers (`ReqWithError` in `api/handler.go`).
+  Only the status code is a reliable signal.
+- Identity. The API server sends the plugin `Content-Type`, its session header, the trace context
+  and, when the authenticating proxy in front of it set one, the caller's access token
+  (`X-Forwarded-Access-Token`, `ForwardAccessToken` in `api/handler.go`).
+- Cache. The API server keeps a pod's last status until `/delete` (`updateStatuses` in
+  `api/func.go`): a pod the plugin stops reporting keeps its cached status, so a rank is seen
+  missing only when the plugin never reported it.
 
 ### 2.1 The HTCondor plugin
 
@@ -191,18 +188,22 @@ each PodSet, so `kubectl get offloadrequest -o yaml` shows the exact flags sent.
 
 ### 3.1 Advertising
 
-PingResponse gains a `capabilities` field, a list of strings. A plugin returns it on the ping path,
-which is `/status` with an empty list (slurm `pkg/slurm/Status.go:110`, htc `handles.py:1843`).
-`/pinglink` streams that answer unchanged (il `api/ping.go:54`). The executor asks at start and
-then every few minutes, and at the submit of a gang that comes before the first answer
-(`ping` and `pluginCapabilities` in `pkg/executor/capabilities.go`); a missing field means no capabilities. Go's JSON
-decoder ignores unknown fields, so older virtual kubelets are not affected. Upstream this is one
-field in `pkg/interlink/types.go`. Until it lands, the executor and the plugin decode their own
-copy of the type; the Slurm plugin already carries one (slurm `pkg/slurm/types.go:302-309`).
+A plugin lists its capabilities in a `capabilities` field of its ping answer, a list of strings.
+The ping path is `/status` with an empty list (slurm `pkg/slurm/Status.go:110`, htc
+`handles.py:1843`), and `/pinglink` passes the answer on unchanged (il `api/ping.go:50-52`). The
+executor asks at start and then every few minutes, and at the submit of a gang that comes
+before the first answer (`ping` and `pluginCapabilities` in `pkg/executor/capabilities.go`);
+a missing field means no capabilities. Go's JSON decoder ignores unknown fields, so virtual
+kubelets are not affected. interLink's PingResponse has no such field (il
+`pkg/interlink/types.go:167-177`); upstream it is one field. The executor and the Slurm plugin
+decode their own copy of the type (`pingAnswer` in `pkg/executor/interlink.go`, slurm
+`pkg/slurm/types.go:322-337`).
 
 | Capability | Route | What the executor does with it |
 | --- | --- | --- |
 | `pod-group-create` | `POST /createPodGroup` | a pod group as one job, in one call (3.2) |
+
+The Slurm plugin lists `pod-group-create` when `GangSchedulingEnabled` is set.
 
 ### 3.2 `pod-group-create`: a pod group in one call
 
@@ -252,34 +253,38 @@ the shadow and the log relay do not change.
 | another 5xx, or no answer | transient | `Pending`, submitted again every `pollInterval`; `Retry` after `executorLostTimeout` |
 
 The executor writes a heartbeat on the request for the second row and none for the last, so the
-controller tells them apart. The status code survives the API server (section 2). The virtual kubelet treats every non-200
-answer the same way (il `pkg/virtualkubelet/execute.go:454`), so this convention changes nothing
-for it. Today the Slurm plugin answers 504 to every sbatch failure (slurm `Create.go:348`,
-`:371`). Step 1 makes it classify failures with the patterns the executor uses now.
+controller tells them apart (`createRefusal` in `pkg/executor/server.go`). The status code
+survives the API server (section 2). The virtual kubelet treats every non-success answer the same
+way (`createRequest` in il `pkg/virtualkubelet/execute.go`), so this convention changes nothing
+for it. The Slurm plugin's `/createPodGroup` follows it (slurm `podgroup.go:245-263`). On
+0.6.4-pre2 its `/create` answers 504 to a failed sbatch or a bad body (slurm `Create.go:47`,
+`:161`), which the executor reads as a site that cannot be reached (last row); with
+https://github.com/interlink-hq/interlink-slurm-plugin/pull/184 it answers 503 for a transient sbatch refusal and 400 for a permanent one or a bad body.
 
 ### 3.4 Job state from /status alone
 
-Without `squeue`, the executor derives the job's state only from `/status`:
+The executor derives the job's state only from `/status` (`pkg/executor/server.go`):
 - queued: no rank runs; the first waiting reason and message become the check message.
-- running: a container runs or `nodeName` is set (`rankState`, `executor.go:782-810`).
+- running: a container runs or `nodeName` is set (`rankState`).
 - cancelled outside: a container terminated with reason `Cancelled`, whatever its exit code. The
-  HTCondor plugin already reports this (htc `handles.py:1935-1943`). The check goes to `Retry`.
+  HTCondor plugin reports this (htc `handles.py:1935-1943`). The check goes to `Retry`.
 - vanished: a submitted rank stays missing from the answer longer than the executor's
   `Executor.LostTimeout` (default 10 minutes, as `executorLostTimeout`; the executor does not read
   the OffloadConfig). The HTCondor plugin leaves unknown jobs out (`:1897-1899`). The check goes
   to `Retry`.
 - completed or failed: every rank terminated, decided by exit code. Reasons such as the time
-  limit (`SlurmJobTimeout`, slurm `Status.go:36`) are copied into the message.
+  limit (`SlurmJobTimeout`, slurm `Status.go:35`) are copied into the message.
 
-The Slurm plugin's state pattern has no `CA` (slurm `Status.go:47`), and today the pending reason
-comes from the executor's own `squeue` call (`executor.go:516-548`). Step 1 moves both into the
-plugin's `/status`.
+On 0.6.4-pre2 the Slurm plugin reads `CF` as failed and reports `CA` with no reason `Cancelled`
+(slurm `Status.go:332-337`). With https://github.com/interlink-hq/interlink-slurm-plugin/pull/184 it reads the Slurm state exactly: `CA` terminated with
+reason `Cancelled`, `CF` waiting.
 
 ### 3.5 Workload shapes
 
 `independent-pods` is the owner annotation `offload.interlink.eu/independent-pods: "true"`. It is
-forwarded like the owner's other annotations (`pkg/offload/podsets.go:21`, `:53`), and the executor
-reads it on every PodSet's template (`pkg/executor/capabilities.go:33`).
+forwarded like the owner's other annotations (`forwardedAnnotationPrefixes` in
+`pkg/offload/podsets.go`), and the executor reads it on every PodSet's template
+(`independentPods` in `pkg/executor/capabilities.go`).
 
 | Shape (Workload PodSets) | Plugin with `pod-group-create` | Plugin without it |
 | --- | --- | --- |
@@ -291,12 +296,12 @@ reads it on every PodSet's template (`pkg/executor/capabilities.go:33`).
 | TrainJob (one PodSet per role) | one allocation | refused; N jobs with `independent-pods` |
 | any shape with `independent-pods` | N jobs | N jobs |
 
-Counts come from the admitted `PodSetAssignment`, so partial admission applies
-(`pkg/offload/podsets.go:40-45`). A refusal is `Rejected` with a message naming the missing
-capability, so the project can pin a flavor on another site. Refusing by default prevents a gang
-whose ranks start hours apart from burning allocations while they wait for each other.
-`kueue-native.md` 3.6 says that a backend without the capability refuses any count above 1; the
-table above replaces that rule.
+Counts come from the admitted `PodSetAssignment`, so partial admission applies (`buildPodSets` in
+`pkg/offload/podsets.go`). A refusal is `Rejected` with a message naming the missing capability,
+so the project can pin a flavor on another site. Refusing by default prevents a gang whose ranks
+start hours apart from burning allocations while they wait for each other. `kueue-native.md` 3.6
+says that a backend without the capability refuses any count above 1; the table above replaces
+that rule.
 
 ## 4. Edge: one plugin for many users
 
@@ -315,10 +320,11 @@ audience, which the proxy validates against the cluster's issuer, or a per-user 
 credential in the tenant's Secret. A cluster-wide caller that names the user is ruled out
 (`kueue-native.md` 3.7).
 
-Three pieces are missing upstream for a shared plugin:
-- the API server passes no caller identity to the plugin (il `api/handler.go:116-122`);
-- it does not scope calls by caller: `/status` with `[]` returns every cached status
-  (`api/status.go:120-135`) and `/delete` acts on any pod. It must bind each pod UID to its caller;
+The API server passes the caller's access token, as the proxy verified it, to the plugin
+(`X-Forwarded-Access-Token`, section 2). Two pieces are missing upstream for a shared plugin:
+- the API server does not scope calls by caller: `/status` with `[]` returns every cached status
+  (`api/status.go:184-201`) and `/delete` acts on any pod. It must bind each pod UID to its
+  caller;
 - a plugin that submits as the mapped user (sudo, a setuid helper, or the scheduler's REST API
   with a per-user token). Neither the Slurm nor the HTCondor plugin can.
 
@@ -331,40 +337,41 @@ OffloadRequest exists, the account reaches the plugin in the flavor annotation (
 the site checks that the user may charge it. The plugin knows nothing about quotas.
 
 Logs work. The executor relays `/getLogs` with Follow through the API server, which streams it
-(`api/logs.go:152`), and the offload controller's virtual node reads it from the executor for
+(`api/logs.go:174`), and the offload controller's virtual node reads it from the executor for
 `kubectl logs` (`design.md`, "Virtual node"). No shared filesystem is involved.
 
 Tunnels work only where the tenant has an SSH key for the site. The shadow reaches the node over
-SSH with a key in the tenant namespace (`executor-template.yaml:60-70`); with such a key, forward
-and reverse tunnels work as they do in-cluster. Often, though, the edge exists because the cluster
-holds no SSH identity for the user. Tunnels then need a stream into the job from the API server,
-keyed by pod, which interLink does not have. Logs still work: they need no shadow.
+SSH with a key in the tenant namespace (the `Shadow` block of `executor-template.yaml`); with such
+a key, forward and reverse tunnels work as they do in-cluster. Often, though, the edge exists
+because the cluster holds no SSH identity for the user. Tunnels then need a stream into the job
+from the API server, keyed by pod, which interLink does not have. Logs still work: they need no
+shadow.
 
 ## 5. The API server: always in front
 
-Recommendation: option 3 of the issue. The API server stands in front of every plugin, and the
-executor calls the API that the virtual kubelet already uses. The executor then has one contract
-and no plugin-facing code: `getData`, ping forwarding, log streaming, and TLS and mTLS (il
-`pkg/interlink/config.go:117-145`) are the API server's job, and in-cluster and edge deployments
-differ only in URL and credential.
+The API server stands in front of every plugin, and the executor calls the API that the virtual
+kubelet already uses (option 3 of issue 1). The executor then has one contract and no
+plugin-facing code: `getData`, ping forwarding, log streaming, and TLS and mTLS (`TLSConfig` in
+il `pkg/interlink/config.go`) are the API server's job, and in-cluster and edge deployments differ
+only in URL and credential.
 
 The cost is one stock container in the tenant pod, the same layout interLink's own in-cluster
 deployment uses. Option 1 (the executor's API as the only contract) makes every backend
 reimplement that API, which issue 1 rules out. Option 2 (the API server only at the edge) gives
 the executor two create bodies (RetrievedPodData for a plugin, PodCreateRequests for an API
-server) and keeps its own copy of `getData` (`executor_members.go:597`).
+server) and its own copy of `getData`.
 
 Because of the API server, the executor must send a phase on the pods it asks `/status` about
-(1.4), and it can read refusals only from the status code (section 2). Running the API server's
+(1.3), and it can read refusals only from the status code (section 2). Running the API server's
 handlers inside the executor binary would save the container, but it would tie the executor to
-the API server's releases and to its `log.Fatal` paths (il `api/status.go:51`, `:87`, `:93`).
+the API server's releases.
 
 ## 6. HTCondor
 
 How each shape runs through the HTCondor plugin:
 - A single pod is one HTCondor job (`Queue 1`) that runs the containers with singularity (htc
   `handles.py:972`). RequestCpus, RequestMemory and RequestGpus come from the limits
-  (`:1070-1081`); the executor's `requestsAsLimits` (`executor_members.go:175`) gives limits to a
+  (`:1070-1081`); the executor's `requestsAsLimits` (`pkg/executor/members.go`) gives limits to a
   template that sets only requests.
 - A Job with parallelism N and `independent-pods` runs as N jobs, with status per rank.
 - Gangs are refused, because the plugin does not list `pod-group-create`. Adding it for HTCondor
@@ -426,62 +433,14 @@ The tests need no HTCondor pool:
 | Piece | Taken from | Instead of |
 | --- | --- | --- |
 | wire types: PodCreateRequests, PodStatus, CreateStruct, LogStruct, PingResponse | il `pkg/interlink/types.go` | copies in `pkg/executorapi` and the Slurm plugin's local PingResponse |
-| per-container data split, ping forwarding, log streaming, TLS and mTLS, tracing | the stock API server | executor code (`retrievedPodData`) |
-| SSH shadow template | il `pkg/virtualkubelet/templates/shadow-ssh-template.yaml`, embedded unexported (`virtualkubelet.go:47-48`) | the copy in `pkg/shadow` (slurm `render.go:17-20`); exporting it upstream is one line |
+| per-container data split, ping forwarding, log streaming, TLS and mTLS, tracing | the stock API server | executor code |
+| SSH shadow template | il `pkg/virtualkubelet/templates/shadow-ssh-template.yaml`, embedded unexported (`defaultShadowTemplates`, `virtualkubelet.go:52-53`) | the copy in `pkg/shadow` (`pkg/shadow/render.go:18`); exporting it upstream is one line |
 | group, size and rank keys | Kueue's pod group label and annotation (`0.16.9 pkg/controller/jobs/pod/constants/constants.go:27-28`) and Kubernetes' completion index | `interlink.eu/gang-*` |
 | wall time | `spec.maximumExecutionTimeSeconds` (`0.16.9 apis/kueue/v1beta2/workload_types.go:77`) | `--time` in users' flags |
 | retry delays | `ProvisioningRequestRetryStrategy` and Kueue's helper (`kueue-native.md` 3.2) | `maxRetries` |
 | test objects | `0.16.9 pkg/util/testing/v1beta2/wrappers.go:65`, `:421` | hand-built Workloads |
 
 The virtual kubelet's request building cannot be reused as it is. `remoteExecutionHandleVolumes`
-and `resolveEnvRefs` (il `pkg/virtualkubelet/execute.go:906`, `:1048`) are unexported and bound to
-its Provider. An exported builder from a pod and a reader of its references would let the executor
-drop the env and volume code of `executor_members.go`. It is a candidate interLink change after
-step 5.
-
-## 8. Implementation plan
-
-Every step ends with the reference deployment running every Slurm feature: gangs as one
-allocation over the high-speed network (two or more nodes, with the interconnect proven from the
-logs), staging, reverse tunnels, notebooks with a forward tunnel, logs, and several queues per
-project. "Slurm e2e" below means that set of tests.
-
-1. **The Slurm plugin follows the conventions.** `Create.go` answers 503 or 400 using the patterns
-   of `executor.go:456` and the ssh exit code 255. `/status` reports `CA` as `Cancelled`, and `CF`
-   and `PD` as waiting with squeue's reason. The ping lists `pod-group-create` when
-   `GangSchedulingEnabled` is set. The in-process executor does not change. Test: plugin unit
-   tests per sbatch stderr and squeue state; the virtual kubelet path is unaffected.
-2. **The executor drives the plugin over HTTP, still inside the plugin binary.** Contract calls to
-   the plugin's own listener replace `createPod`, `podStatuses`, `squeue`, `scancel` and the file
-   reads, and the job state follows 3.4. Test: executor tests against the fake plugin; Slurm e2e.
-3. **Per-flavor annotations.** OffloadConfig flavors carry templated annotations, the controller
-   expands them, the executor API's PodSet carries them, and `buildMember` stops writing Slurm
-   flags. The wall time comes from `maximumExecutionTimeSeconds`. The reference OffloadConfig is
-   rewritten in the same change. Test: a golden test that each flavor renders the same `#SBATCH`
-   lines as before; Slurm e2e on both queues.
-4. **The executor moves to this repository.** It becomes `cmd/executor`, `pkg/executor` and
-   `pkg/shadow`. The image gains `/executor`, and the executor template renders it next to the
-   plugin in the tenant pod. The plugin loses `executor*.go`, `pkg/shadow` and
-   `Executor.Enabled`. Test: the moved unit tests; Slurm e2e.
-5. **The API server goes in front.** A stock interLink API server container sits between the
-   executor and the plugin, interLink 0.6.4-pre2 or later for `PodStatus.SocketDir`.
-   The executor sends PodCreateRequests and pod phases, and `retrievedPodData`'s per-container
-   split goes. Test: the fake plugin through a real API server (section 6, test 2); Slurm e2e.
-6. **Capabilities and shapes.** The executor reads the capabilities and applies the shape table
-   and `independent-pods`. The controller rejects a Workload whose PodSets are on different
-   flavors. Test: the table tests with both capability settings; Slurm e2e with a gang.
-7. **OffloadRequest.** Done: `kueue-native.md` section 6, step 6. The executor reconciles
-   OffloadRequests (`pkg/executor/request.go`), the controller creates them (`pkg/offload`), and
-   `config/admission` limits who writes them. Test: the unit tests of both sides and of the
-   policy (`pkg/offload/policy_test.go`); Slurm e2e.
-8. **HTCondor.** The plugin changes of section 6 go upstream, and the executor gets the tunnel
-   refusal without a login node. Test: e2e with the `htcondor/mini` container in
-   kind.
-9. **Edge, per user.** The executor is configured with a remote API server URL and a token, which
-   the membership controller renders. One API server and plugin run per user on a test login host
-   or in the mini container. Open an upstream issue for identity forwarding and per-caller scoping
-   (section 4).
-10. **`pod-group-create`.** Done: the Slurm plugin's `/createPodGroup` and the executor's use of it
-    for every pod group (3.2). The API server route is in interLink 0.6.4-pre2
-    (https://github.com/interlink-hq/interLink/pull/606). Test: executor tests against the fake
-    plugin, with and without the capability; plugin unit tests.
+and `resolveEnvRefs` (il `pkg/virtualkubelet/execute.go`) are unexported and bound to its
+Provider. An exported builder from a pod and a reader of its references would let the executor
+drop the env and volume code of `pkg/executor/members.go`. It is a candidate interLink change.

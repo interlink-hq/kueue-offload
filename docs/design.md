@@ -364,7 +364,7 @@ The executor of the namespace whose site is `spec.site` takes a request by addin
 | condition `Admitted` | `True` while a container of a rank runs, or the head has a node; `False` while the job waits in the site's queue, also while ranks of independent pods wait for the site after the others ended |
 | condition `StagingOut` | `True` while the stage-out Job of an ended job runs |
 | condition `Finished` | `True` once every rank ended and staging out is done: reason `Succeeded` (every rank exited 0) or `Failed`, with the message saying why (the failed rank, `SlurmJobTimeout`, `OOMKilled`, the site refusing the job, a failed stage-out) |
-| condition `Evicted` | `True` when the job was lost: a container terminated with reason `Cancelled` (cancelled outside the executor), or a rank missing from the plugin's status for `Executor.LostTimeout` (reason `Vanished`); `False` with reason `RankMissing` while a rank is missing, since its `lastTransitionTime` |
+| condition `Evicted` | `True` when the job was lost: a container terminated with reason `Cancelled` (cancelled outside the executor; the Slurm plugin reports it with https://github.com/interlink-hq/interlink-slurm-plugin/pull/184), or a rank missing from the plugin's status for `Executor.LostTimeout` (reason `Vanished`); `False` with reason `RankMissing` while a rank is missing, since its `lastTransitionTime` |
 | `reason`, `message` | what it is doing or waiting for: the first waiting container's reason and message of a queued job; for a submit refused for now (staging in, the plugin's 503, a cluster read that failed) why |
 | `jobID`, `nodeName`, `nodes`, `socketDir`, `startTime`, `completionTime` | as the plugin's `/status` reports them; for independent pods `jobID` lists every rank's job, comma-separated, or the first and the last past eight; `nodeName` is the head rank's node, the one the shadow tunnels to |
 | `ranks[]` | `rank`, `podUID` (empty for a rank of independent pods that waits for the site), `jobID` (for independent pods the one `/create` named), `nodeName` (the member's compute node), `state` (`queued`, `running`, `completed`, `failed`), `exitCode`, `containers` and `initContainers` (`corev1.ContainerStatus` as the plugin reports them); what the rank's pod on the virtual node shows ([Virtual node](#virtual-node)) |
@@ -433,9 +433,9 @@ reach the interLink API server or the plugin writes no heartbeat, so such a fail
 ## Executor HTTP API
 
 Submitting a job, reading its state and cancelling it go through the OffloadRequest. What remains
-over HTTP is the job's log, which the offload controller's virtual node reads for `kubectl logs`
-([Virtual node](#virtual-node)), at the OffloadConfig's `executorService` and `executorPort` in
-the request's namespace: plain text answers, no wire types. `pkg/executorapi` holds the names the
+over HTTP is the job's log, which the offload controller's virtual node calls for
+`kubectl logs` ([Virtual node](#virtual-node)), at the OffloadConfig's
+`executorService` and `executorPort` in the request's namespace: plain text answers, no wire types. `pkg/executorapi` holds the names the
 executor shares with the controller and the API server (`GetLogsPath` and the query parameters).
 
 ### GET /getLogs
@@ -469,15 +469,6 @@ answer, and `kubectl logs -f` ends.
 
 No authentication: the sample's NetworkPolicy lets only the offload controller's pods (namespace
 `kueue-offload`, label `app: kueue-offload`) reach the port.
-
-### /exec
-
-Query: `workloadUID`, `rank` and `container` (default: the member's first), then the kubelet's exec
-parameters (`command`, `tty`, `input`, `output`, `error`), in the kubelet's exec protocol (SPDY or
-WebSocket). A running rank's stream goes to the plugin's `/exec` at `InterLink.PluginURL` with
-`namespace`, `pod` (the member's UID at the plugin), `container` and `node` (its compute node). 501
-without `PluginURL`, 404 for no job, 400 for an unknown rank or container or a rank that does not
-run.
 
 ### GET /healthz
 
@@ -722,7 +713,8 @@ A `/create` that fails makes the executor `/delete` the members created so far; 
 it `/delete` them all. A 503 leaves the request waiting, with the
 plugin's text as message and a heartbeat; a 400, 403 or 422 refuses it (`Accepted=False`) with
 the plugin's text; anything else leaves it waiting without a heartbeat ([backends.md](backends.md)
-3.3).
+3.3). The Slurm plugin's `/createPodGroup` answers so; its `/create` does with
+https://github.com/interlink-hq/interlink-slurm-plugin/pull/184, and on 0.6.4-pre2 answers 504, which reads as a site that cannot be reached.
 
 `/status` sends every created member with `status.phase` `Pending` until a rank ran, then
 `Running`: the API server asks the plugin again only for pods in one of those phases. Values of
@@ -873,7 +865,7 @@ Here, as on the virtual kubelet:
   the probe in the job, for example a notebook's test of the socket its server listens on. The
   StatefulSet counts it ready, and the notebook controller copies `readyReplicas` to the Notebook.
 - `kubectl logs` of the pod, and the UI's log tab, show the job's output; `kubectl exec`, and the
-  UI's terminal, run a command on the member's compute node where the site offers exec (below).
+  UI's terminal, are not supported (below).
 - A job that stops without ending (requeued at the site, lost, retried in place) shows the pod
   `Pending` until the next attempt runs; at the end the pod takes the rank's terminal state.
 
@@ -944,23 +936,17 @@ taint) is left as it is.
 
 Logs: `kubectl logs <pod>` reaches the node's kubelet API, which asks the executor of the pod's
 namespace (`GET /getLogs` with the Workload's UID, the rank and the container) at the
-OffloadConfig's `executorService` and `executorPort`, and streams the answer: `-f`, `--tail` and
-`--limit-bytes` as on any pod, `--since`, `--since-time` and `--timestamps` as the plugin gives them
-(the Slurm plugin writes no timestamps), `--previous` refused ([GET /getLogs](#get-getlogs)).
-Nothing is stored in the cluster, so no kubelet log file bounds a large log.
+OffloadConfig's `executorService` and `executorPort`, and streams the answer: `-f` as on any pod,
+`--tail`, `--limit-bytes`, `--since`, `--since-time` and `--timestamps` as the plugin gives them
+(the Slurm plugin writes no timestamps), `--previous` refused ([GET /getLogs](#get-getlogs)). The
+Slurm plugin answers `--tail` and `--limit-bytes` as a kubelet does, and follows a log on a
+network filesystem, with https://github.com/interlink-hq/interlink-slurm-plugin/pull/185; on 0.6.4-pre2 `--tail` and `--limit-bytes` return one line or
+byte too many, and can panic. Nothing is stored
+in the cluster, so no kubelet log file bounds a large log.
 
-`kubectl exec` goes the same way (`RunInContainer`, executor `/exec`): the node opens the kubelet's
-exec protocol to the executor, which checks that the rank runs and passes the stream, protocol
-upgrade and all, to the plugin's `/exec` (the executor's `InterLink.PluginURL`, since interLink's
-API server has no exec call), with the member's pod UID at the plugin and its compute node. The
-Slurm plugin runs there, through its `ExecPrefix` (an ssh to the node through the login node, for
-example), `exec-<container>.sh`, which it wrote at submit in the pod's files directory: the
-container's runtime command, image, mounts and environment, with the command given in place of the
-container's. The command so runs in a new container of the pod's image next to the running one, not
-in its processes' namespaces; a terminal gets its first size, later resizes are not passed on; the
-exit code is the command's. A plugin without `ExecPrefix` answers 501 and kubectl prints why; so
-does an executor without `PluginURL`. Attach is not supported. `kubectl port-forward` to a pod's
-Service reaches the shadow.
+`kubectl exec`, attach and `kubectl port-forward` to the pod are not supported: the node answers
+501. A port of rank 0 is reached through the shadow (its Service, or `kubectl port-forward` to the
+shadow's own Service, whose pod runs on a cluster node).
 
 Kubelet API (`pkg/node/server.go`): one HTTPS listener on `:10250` for every node of the
 controller. Clients are authenticated as a kubelet does, with the API server's client CA

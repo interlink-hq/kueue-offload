@@ -65,11 +65,9 @@ The Workload's check message follows the job (`job 123 queued`, `running on node
 admits the Workload, the Job makes its pods and the offload controller binds them to the site's
 node, `hpc-a-vk`. There they show the job: `Pending`, `Running` once their member runs,
 then `Succeeded` or `Failed` with the member's exit codes, and the Job completes or fails from
-them. `kubectl logs <pod>` prints the member's output (`-f`, `--tail`, `--limit-bytes` as on any
-pod), also after the job ended. `kubectl exec <pod> -- <command>` runs the command on the member's
-compute node, in a new container of the pod's image with its mounts and environment, where the
-site's plugin can reach the node (the Slurm plugin's `ExecPrefix`); elsewhere it answers that the
-site offers no exec.
+them. `kubectl logs <pod>` prints the member's output, also after the job ended, with `-f` as on
+any pod; for an init container the Slurm plugin returns only the job's own output (`job.out`),
+not the container's. `kubectl exec` is not supported: the node answers 501.
 
 ## Build and deploy
 
@@ -135,6 +133,17 @@ nodes need the cluster's `kubernetes.io/kubelet-serving` signer to issue their s
 a role granting the controller patch and delete on its nodes and patch on their status by name
 (`<OffloadConfig>-vk`, [docs/design.md](docs/design.md#virtual-node)), and the API server to reach the controller pod on port 10250
 ([docs/design.md](docs/design.md#virtual-node)).
+
+interLink 0.6.4-pre2, API server and Slurm plugin, runs all of the above except what these
+proposed Slurm plugin changes add ([docs/backends.md](docs/backends.md#summary)):
+
+- A coordination port per gang job, 6379 only for Ray: https://github.com/interlink-hq/interlink-slurm-plugin/pull/183.
+- `/create` answering 503 for a transient sbatch refusal (a per-user job limit) and 400 for a
+  permanent one, where 0.6.4-pre2 answers 504, read as an unreachable site; the Slurm state read
+  exactly (`CA` as cancelled, `CF` as waiting): https://github.com/interlink-hq/interlink-slurm-plugin/pull/184.
+- `kubectl logs --tail` and `--limit-bytes` as on any pod, and a log followed on a network
+  filesystem: https://github.com/interlink-hq/interlink-slurm-plugin/pull/185.
+- The job's files and volume folders written on a network filesystem: https://github.com/interlink-hq/interlink-slurm-plugin/pull/186.
 
 ## License
 
