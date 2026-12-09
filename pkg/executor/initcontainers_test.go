@@ -6,8 +6,8 @@ import (
 
 	v1 "k8s.io/api/core/v1"
 
-	"github.com/matbun/kueue-offload/api/v1alpha1"
-	"github.com/matbun/kueue-offload/pkg/executorapi"
+	"github.com/interlink-hq/kueue-offload/api/v1alpha1"
+	"github.com/interlink-hq/kueue-offload/pkg/executorapi"
 )
 
 // interlink.eu/disable-offload-init-containers names, comma separated, init

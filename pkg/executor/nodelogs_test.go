@@ -10,7 +10,7 @@ import (
 	commonIL "github.com/interlink-hq/interlink/pkg/interlink"
 	v1 "k8s.io/api/core/v1"
 
-	"github.com/matbun/kueue-offload/pkg/executorapi"
+	"github.com/interlink-hq/kueue-offload/pkg/executorapi"
 )
 
 // The options kubectl logs passes through the virtual node reach the plugin;

@@ -1,0 +1,55 @@
+name: images
+
+# ghcr.io/<owner>/kueue-offload, amd64 and arm64. Every push to main publishes :main, :latest and
+# :sha-<commit>: there is no stable release yet, so :latest follows main. A tag publishes :<tag>.
+# A pull request builds the image without pushing it. The image's version, which the nodes report
+# as their kubelet version, is git describe, as in the Makefile.
+on:
+  push:
+    branches: [main]
+    tags: ["v*", "0.*"]
+  pull_request:
+
+permissions:
+  contents: read
+  packages: write
+
+# one publish per ref at a time, in push order, so :main ends on the newest commit
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: version
+        run: echo "version=$(git describe --tags --always)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        if: github.event_name == 'push'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          flavor: latest=false
+          tags: |
+            type=ref,event=branch
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,enable=${{ github.ref_type == 'branch' }}
+            type=ref,event=tag
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ steps.version.outputs.version }}
+          push: ${{ github.event_name == 'push' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}

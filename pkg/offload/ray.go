@@ -12,7 +12,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	kueue "sigs.k8s.io/kueue/apis/kueue/v1beta2"
 
-	"github.com/matbun/kueue-offload/api/v1alpha1"
+	"github.com/interlink-hq/kueue-offload/api/v1alpha1"
 )
 
 // KubeRay's RayJob and RayCluster run as one batch job, which the site's

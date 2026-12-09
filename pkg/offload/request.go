@@ -17,7 +17,7 @@ import (
 	kueue "sigs.k8s.io/kueue/apis/kueue/v1beta2"
 	kueueworkload "sigs.k8s.io/kueue/pkg/workload"
 
-	"github.com/matbun/kueue-offload/api/v1alpha1"
+	"github.com/interlink-hq/kueue-offload/api/v1alpha1"
 )
 
 // RequestWorkloadKey indexes OffloadRequests by the name of their Workload, as

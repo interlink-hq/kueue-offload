@@ -5,7 +5,7 @@ import (
 
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/matbun/kueue-offload/pkg/shadow"
+	"github.com/interlink-hq/kueue-offload/pkg/shadow"
 )
 
 // ShadowSpec is what the shadow of a workload is rendered from.

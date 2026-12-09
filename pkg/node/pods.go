@@ -19,8 +19,8 @@ import (
 	kueue "sigs.k8s.io/kueue/apis/kueue/v1beta2"
 	podconstants "sigs.k8s.io/kueue/pkg/controller/jobs/pod/constants"
 
-	"github.com/matbun/kueue-offload/api/v1alpha1"
-	"github.com/matbun/kueue-offload/pkg/offload"
+	"github.com/interlink-hq/kueue-offload/api/v1alpha1"
+	"github.com/interlink-hq/kueue-offload/pkg/offload"
 )
 
 // PodStatusReconciler is the virtual nodes' kubelet: it shows on each pod bound

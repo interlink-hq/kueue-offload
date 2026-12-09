@@ -32,9 +32,9 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/matbun/kueue-offload/api/v1alpha1"
-	"github.com/matbun/kueue-offload/pkg/executorapi"
-	"github.com/matbun/kueue-offload/pkg/shadow"
+	"github.com/interlink-hq/kueue-offload/api/v1alpha1"
+	"github.com/interlink-hq/kueue-offload/pkg/executorapi"
+	"github.com/interlink-hq/kueue-offload/pkg/shadow"
 )
 
 // maxWorkloadMembers bounds the members of a workload, each one /create.

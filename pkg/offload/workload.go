@@ -21,7 +21,7 @@ import (
 	"sigs.k8s.io/kueue/pkg/util/admissioncheck"
 	kueueworkload "sigs.k8s.io/kueue/pkg/workload"
 
-	"github.com/matbun/kueue-offload/api/v1alpha1"
+	"github.com/interlink-hq/kueue-offload/api/v1alpha1"
 )
 
 // Event reasons on the Workload.

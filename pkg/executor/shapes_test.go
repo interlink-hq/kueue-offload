@@ -13,9 +13,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kueue "sigs.k8s.io/kueue/apis/kueue/v1beta2"
 
-	"github.com/matbun/kueue-offload/api/v1alpha1"
-	"github.com/matbun/kueue-offload/pkg/executorapi"
-	"github.com/matbun/kueue-offload/pkg/shadow"
+	"github.com/interlink-hq/kueue-offload/api/v1alpha1"
+	"github.com/interlink-hq/kueue-offload/pkg/executorapi"
+	"github.com/interlink-hq/kueue-offload/pkg/shadow"
 )
 
 // shapeRequest is a workload of PodSets with these names and counts, owned by

@@ -25,8 +25,8 @@ import (
 	"sigs.k8s.io/kueue/pkg/util/admissioncheck"
 	kueueworkload "sigs.k8s.io/kueue/pkg/workload"
 
-	"github.com/matbun/kueue-offload/api/v1alpha1"
-	"github.com/matbun/kueue-offload/pkg/offload"
+	"github.com/interlink-hq/kueue-offload/api/v1alpha1"
+	"github.com/interlink-hq/kueue-offload/pkg/offload"
 )
 
 // Reasons of the conditions the executor writes, besides Kueue's Succeeded and

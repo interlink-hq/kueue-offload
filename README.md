@@ -8,7 +8,7 @@ node, run inside the offload controller, on which the Workload's pods show the j
 
 The executor drives an interLink plugin through a stock interLink API server, with the calls a
 virtual kubelet makes, so any batch system reachable through an interLink plugin can be a backend
-([#1](https://github.com/matbun/kueue-offload/issues/1)). Slurm is the first.
+([#1](https://github.com/interlink-hq/kueue-offload/issues/1)). Slurm is the first.
 
 - [docs/design.md](docs/design.md): how the code works today and the contracts between the
   components.
@@ -57,7 +57,9 @@ spec:
       - name: train
         image: registry.example.org/train:1.0
         command: [python, train.py]
-        resources: {requests: {cpu: "16", memory: 64Gi, nvidia.com/gpu: "4"}}
+        resources:
+          requests: {cpu: "16", memory: 64Gi, nvidia.com/gpu: "4"}
+          limits: {nvidia.com/gpu: "4"}
 ```
 
 The Workload's check message follows the job (`job 123 queued`, `running on node07`,
@@ -80,11 +82,12 @@ kubectl apply --server-side -k config/default     # CRDs, RBAC, who may write an
 kubectl apply --server-side -k config/membership  # its namespace and RBAC, the executors' ClusterRole
 ```
 
-Each release tag publishes the image `ghcr.io/matbun/kueue-offload:<tag>` (amd64 and arm64), and
-`latest` for a tag that is not a prerelease. `config/manager` names
-`ghcr.io/matbun/kueue-offload:latest`: pin a release in a kustomization that includes
-`config/default`, with `images: [{name: ghcr.io/matbun/kueue-offload, newTag: <tag>}]`, and the
-same tag in each OffloadConfig's `executorImage`.
+Every push to `main` publishes the image `ghcr.io/interlink-hq/kueue-offload` (amd64 and arm64) as
+`:main`, `:sha-<commit>` and `:latest`, since there is no stable release yet; each tag publishes
+`:<tag>`. `config/manager` names `ghcr.io/interlink-hq/kueue-offload:latest`: pin a commit or a tag
+in a kustomization that includes `config/default`, with
+`images: [{name: ghcr.io/interlink-hq/kueue-offload, newTag: <tag>}]`, and the same tag in each
+OffloadConfig's `executorImage`.
 
 One offload controller serves every site and runs each site's node; it approves its own
 kubelet-serving CSR, and the API server reaches its pod's port 10250 for `kubectl logs`. The pods
