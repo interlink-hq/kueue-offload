@@ -208,6 +208,82 @@ func TestReplacedSecretRollsExecutor(t *testing.T) {
 	}
 }
 
+// A change of the rendered executor configuration alone changes the pod
+// template of the executor that mounts it, so that the Deployment rolls.
+func TestConfigChangeRollsExecutor(t *testing.T) {
+	e := newEnv(t)
+	e.sync()
+	hash := func(ns string) string {
+		d := &appsv1.Deployment{}
+		if !e.get(types.NamespacedName{Namespace: ns, Name: "kueue-offload-executor"}, d) {
+			t.Fatalf("executor Deployment missing in %s", ns)
+		}
+		return d.Spec.Template.Annotations[ConfigHashAnnotation]
+	}
+	before := hash("alice")
+	if before == "" {
+		t.Fatalf("no %s on the executor", ConfigHashAnnotation)
+	}
+	e.sync()
+	if got := hash("alice"); got != before {
+		t.Errorf("hash %q after a sync with nothing changed, want %q", got, before)
+	}
+
+	tmpl := &corev1.ConfigMap{}
+	e.get(types.NamespacedName{Namespace: ownNS, Name: "hpc-a-executor-template"}, tmpl)
+	text := tmpl.Data["template.yaml"]
+	if !strings.Contains(text, "PollInterval: 15s") {
+		t.Fatal("the sample executor configuration has no PollInterval: 15s")
+	}
+	tmpl.Data["template.yaml"] = strings.Replace(text, "PollInterval: 15s", "PollInterval: 20s", 1)
+	if err := e.c.Update(context.Background(), tmpl); err != nil {
+		t.Fatal(err)
+	}
+	e.sync()
+	if got := hash("alice"); got == before || got == "" {
+		t.Errorf("hash %q after the configuration changed, want one other than %q", got, before)
+	}
+}
+
+func TestStampConfigHashes(t *testing.T) {
+	cm := func(data string) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "ConfigMap",
+			"metadata": map[string]any{"name": "exec"}, "data": map[string]any{"executor.yaml": data}}}
+	}
+	dep := func(volume string) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]any{"apiVersion": "apps/v1", "kind": "Deployment",
+			"metadata": map[string]any{"name": "executor"},
+			"spec": map[string]any{"template": map[string]any{"spec": map[string]any{
+				"containers": []any{map[string]any{"name": "executor", "envFrom": []any{map[string]any{"configMapRef": map[string]any{"name": "elsewhere"}}}}},
+				"volumes":    []any{map[string]any{"name": "config", "configMap": map[string]any{"name": volume}}},
+			}}}}}
+	}
+	stamped := func(objs ...*unstructured.Unstructured) string {
+		if err := stampConfigHashes(objs); err != nil {
+			t.Fatal(err)
+		}
+		v, _, _ := unstructured.NestedString(objs[len(objs)-1].Object, "spec", "template", "metadata", "annotations", ConfigHashAnnotation)
+		return v
+	}
+	a, b := stamped(cm("a: 1"), dep("exec")), stamped(cm("a: 1"), dep("exec"))
+	if a == "" || a != b {
+		t.Errorf("same data: %q and %q", a, b)
+	}
+	if c := stamped(cm("a: 2"), dep("exec")); c == a {
+		t.Errorf("other data, same hash %q", c)
+	}
+	// A ConfigMap rendered elsewhere is not hashed.
+	if got := stamped(cm("a: 1"), dep("other")); got != "" {
+		t.Errorf("hash %q of a ConfigMap rendered elsewhere", got)
+	}
+	// An object without a pod template does not stop the stamps of the others.
+	bare := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "apps/v1", "kind": "Deployment",
+		"metadata": map[string]any{"name": "bare"}}}
+	if got := stamped(cm("a: 1"), bare, dep("exec")); got != a {
+		t.Errorf("hash %q after an object without a pod template, want %q", got, a)
+	}
+}
+
 func TestStampSecretVersions(t *testing.T) {
 	const text = `apiVersion: batch/v1
 kind: Job

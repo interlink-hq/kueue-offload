@@ -61,6 +61,37 @@ func TestGetLogsOptions(t *testing.T) {
 	}
 }
 
+// A container the job does not run for the rank asked is refused with
+// executorapi.LogsNotRunHeader: an init container that the owner's annotation
+// drops, and a container of another PodSet. Another refusal is not marked.
+func TestGetLogsMarksContainerNotRun(t *testing.T) {
+	e := newExecutorEnv(t)
+	req := testRequest(1)
+	req.Spec.OwnerAnnotations = map[string]string{executorapi.DisableOffloadInitContainersAnnotation: "fetch"}
+	req.Spec.PodSets[0].Template.Spec.InitContainers = []v1.Container{{Name: "fetch", Image: busyboxImage, Command: []string{"true"}}}
+	worker := *req.Spec.PodSets[0].DeepCopy()
+	worker.Name = "worker"
+	worker.Template.Spec.Containers = append(worker.Template.Spec.Containers, v1.Container{Name: "side", Image: busyboxImage, Command: []string{"true"}})
+	req.Spec.PodSets = append(req.Spec.PodSets, worker)
+	e.submit(req)
+	e.setStatus(0, "node07", runningContainer(executorCtn, time.Now()))
+	e.poll()
+
+	get := func(container, rank string) (int, bool) {
+		rec := e.do(http.MethodGet, executorapi.GetLogsPath+"?"+url.Values{executorapi.LogsWorkloadUID: {executorWorkload},
+			executorapi.LogsContainer: {container}, executorapi.LogsRank: {rank}}.Encode())
+		return rec.Code, rec.Header().Get(executorapi.LogsNotRunHeader) == "true"
+	}
+	for _, c := range []struct{ container, rank string }{{"fetch", "0"}, {"side", "0"}} {
+		if code, marked := get(c.container, c.rank); code != http.StatusBadRequest || !marked {
+			t.Errorf("container %s of rank %s = %d, marked %v, want a marked 400", c.container, c.rank, code, marked)
+		}
+	}
+	if code, marked := get(executorCtn, "5"); code != http.StatusBadRequest || marked {
+		t.Errorf("rank out of range = %d, marked %v, want an unmarked 400", code, marked)
+	}
+}
+
 // A rank that waits for the site has no log yet: read without follow it is
 // refused, as a kubelet refuses the log of a container that waits to start.
 func TestGetLogsOfPendingRank(t *testing.T) {
@@ -72,7 +103,7 @@ func TestGetLogsOfPendingRank(t *testing.T) {
 	})
 	e.submit(markIndependent(testRequest(2)))
 	e.setStatus(0, "node07", runningContainer(executorCtn, time.Now()))
-	if q := e.poll(); !started(q) || !rankPending(q, 1) {
+	if q := e.poll(); !jobRan(q) || !rankPending(q, 1) {
 		t.Fatalf("rank 0 runs, rank 1 waits: %+v", q.Status)
 	}
 	e.setLog(0, executorCtn, "zero\n")

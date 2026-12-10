@@ -5,20 +5,11 @@
 // /healthz.
 package executorapi
 
+import "strings"
+
 // GetLogsPath is the executor's log route. It answers the logs of one
 // container of one member of a Workload's live job, or of every member.
 const GetLogsPath = "/getLogs"
-
-// ExecPath is the executor's exec: a command in a running member's container,
-// with the kubelet's exec protocol. Its query is ExecWorkloadUID, ExecRank and
-// ExecContainer, then the kubelet's command, tty, input, output and error.
-const ExecPath = "/exec"
-
-const (
-	ExecWorkloadUID = "workloadUID"
-	ExecRank        = "rank"
-	ExecContainer   = "container"
-)
 
 // Query parameters of GetLogsPath. workloadUID is required; container defaults
 // to each member's first container; without rank, every member's lines, each
@@ -39,6 +30,13 @@ const (
 	LogsPrevious     = "previous"
 )
 
+// LogsNotRunHeader is "true" on GetLogsPath's answer 400 to a container that
+// the job does not run for the rank asked: one its PodSet's template lacks
+// once the owner's annotations are merged and the init containers that
+// DisableOffloadInitContainersAnnotation names are dropped. The virtual node
+// answers it with an empty log when the pod has the container.
+const LogsNotRunHeader = "X-Kueue-Offload-Not-Run"
+
 // SessionHeader carries the Workload UID on every call to the interLink API
 // server, for tracing.
 const SessionHeader = "InterLink-Http-Session"
@@ -55,3 +53,21 @@ const IndependentPodsAnnotation = "offload.interlink.eu/independent-pods"
 // the executor's AutomountServiceAccountToken is set, that token never leaves the
 // cluster.
 const ServiceAccountTokenAnnotation = "offload.interlink.eu/service-account-token"
+
+// DisableOffloadInitContainersAnnotation names, comma separated, init containers
+// of the template that the job does not run, as the virtual kubelet reads it. The
+// virtual kubelet runs them on the cluster, in the pod's shadow; here they run
+// nowhere, since the pod never leaves its gate.
+const DisableOffloadInitContainersAnnotation = "interlink.eu/disable-offload-init-containers"
+
+// DisabledInitContainers is the set of init containers that annotations name in
+// DisableOffloadInitContainersAnnotation.
+func DisabledInitContainers(annotations map[string]string) map[string]bool {
+	names := map[string]bool{}
+	for _, name := range strings.Split(annotations[DisableOffloadInitContainersAnnotation], ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			names[name] = true
+		}
+	}
+	return names
+}

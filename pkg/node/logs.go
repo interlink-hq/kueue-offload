@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -13,11 +14,9 @@ import (
 	dto "github.com/prometheus/client_model/go"
 	"github.com/virtual-kubelet/virtual-kubelet/errdefs"
 	vkapi "github.com/virtual-kubelet/virtual-kubelet/node/api"
-	"github.com/virtual-kubelet/virtual-kubelet/node/api/statsv1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/remotecommand"
+	statsv1alpha1 "k8s.io/kubelet/pkg/apis/stats/v1alpha1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	kueue "sigs.k8s.io/kueue/apis/kueue/v1beta2"
 
@@ -59,7 +58,12 @@ func (p *Provider) httpClient() *http.Client {
 // for from the executor of the pod's namespace (executorapi.GetLogsPath). An
 // answer of 404 is NotFound and another 4xx InvalidInput, which the kubelet API
 // answers with 404 and 400: kubectl prints the executor's message, for example
-// that the container waits to start.
+// that the container waits to start. A container of the pod that the job does
+// not run has an empty log, as a kubelet's container that wrote nothing, so
+// that kubectl logs --all-containers shows the others: one jobRunsContainer
+// rules out from the pod and the Workload without a call, or one the executor
+// answers with executorapi.LogsNotRunHeader, which it decides from the rank's
+// own template with the owner's annotations merged.
 func (p *Provider) GetContainerLogs(ctx context.Context, namespace, podName, container string, opts vkapi.ContainerLogOpts) (io.ReadCloser, error) {
 	if opts.Previous {
 		return nil, errdefs.InvalidInput("an offloaded container has no previous instance")
@@ -67,6 +71,9 @@ func (p *Provider) GetContainerLogs(ctx context.Context, namespace, podName, con
 	pod, wl, cfg, err := p.member(ctx, namespace, podName)
 	if err != nil {
 		return nil, err
+	}
+	if hasContainer(pod.Spec, container) && !jobRunsContainer(pod, wl, container) {
+		return io.NopCloser(strings.NewReader("")), nil
 	}
 	q := url.Values{}
 	q.Set(executorapi.LogsWorkloadUID, string(wl.UID))
@@ -103,6 +110,9 @@ func (p *Provider) GetContainerLogs(ctx context.Context, namespace, podName, con
 		return res.Body, nil
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusBadRequest && res.Header.Get(executorapi.LogsNotRunHeader) == "true" && hasContainer(pod.Spec, container) {
+		return io.NopCloser(strings.NewReader("")), nil
+	}
 	body, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
 	msg := strings.TrimSpace(string(body))
 	switch {
@@ -126,6 +136,30 @@ func (p *Provider) baseURL(cfg *v1alpha1.OffloadConfig, namespace string) string
 		port = defaultExecutorPort
 	}
 	return fmt.Sprintf("http://%s.%s.svc:%d", svc, namespace, port)
+}
+
+// jobRunsContainer reports whether the job runs container of pod, which has it:
+// not an init container that executorapi.DisableOffloadInitContainersAnnotation
+// names, nor one that no PodSet template of the Workload has, which a webhook
+// added to the pod after the Workload was made.
+func jobRunsContainer(pod *corev1.Pod, wl *kueue.Workload, container string) bool {
+	named := func(c corev1.Container) bool { return c.Name == container }
+	if slices.ContainsFunc(pod.Spec.InitContainers, named) && executorapi.DisabledInitContainers(pod.Annotations)[container] {
+		return false
+	}
+	for _, ps := range wl.Spec.PodSets {
+		if hasContainer(ps.Template.Spec, container) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasContainer reports whether spec has an init container or a container named
+// name.
+func hasContainer(spec corev1.PodSpec, name string) bool {
+	named := func(c corev1.Container) bool { return c.Name == name }
+	return slices.ContainsFunc(spec.InitContainers, named) || slices.ContainsFunc(spec.Containers, named)
 }
 
 // member resolves the pod podName on a virtual node to its Workload and the
@@ -172,70 +206,6 @@ func (p *Provider) config(ctx context.Context, node string) (*v1alpha1.OffloadCo
 		}
 	}
 	return nil, errdefs.NotFoundf("no OffloadConfig has node %s", node)
-}
-
-// RunInContainer runs cmd in container of the member a pod stands for, through
-// the executor of the pod's namespace (executorapi.ExecPath), with the
-// kubelet's exec protocol: the executor passes it to the plugin, which runs
-// it on the member's compute node in the container's runtime. A non-zero exit
-// is the command's exit code.
-func (p *Provider) RunInContainer(ctx context.Context, namespace, podName, container string, cmd []string, attach vkapi.AttachIO) error {
-	pod, wl, cfg, err := p.member(ctx, namespace, podName)
-	if err != nil {
-		return err
-	}
-	q := url.Values{}
-	q.Set(executorapi.ExecWorkloadUID, string(wl.UID))
-	q.Set(executorapi.ExecRank, strconv.Itoa(rankAnnotation(pod)))
-	q.Set(executorapi.ExecContainer, container)
-	for _, c := range cmd {
-		q.Add("command", c)
-	}
-	opts := remotecommand.StreamOptions{Stdin: attach.Stdin(), Tty: attach.TTY()}
-	if out := attach.Stdout(); out != nil {
-		opts.Stdout = out
-		q.Set("output", "1")
-	}
-	if errOut := attach.Stderr(); errOut != nil {
-		opts.Stderr = errOut
-		q.Set("error", "1")
-	}
-	if opts.Stdin != nil {
-		q.Set("input", "1")
-	}
-	if opts.Tty {
-		q.Set("tty", "1")
-		if sizes := attach.Resize(); sizes != nil {
-			opts.TerminalSizeQueue = termSizes{ctx: ctx, sizes: sizes}
-		}
-	}
-	u, err := url.Parse(p.baseURL(cfg, namespace) + executorapi.ExecPath + "?" + q.Encode())
-	if err != nil {
-		return err
-	}
-	exec, err := remotecommand.NewSPDYExecutor(&rest.Config{Host: u.Scheme + "://" + u.Host}, http.MethodPost, u)
-	if err != nil {
-		return err
-	}
-	return exec.StreamWithContext(ctx, opts)
-}
-
-// termSizes passes the exec's terminal sizes on to the executor.
-type termSizes struct {
-	ctx   context.Context
-	sizes <-chan vkapi.TermSize
-}
-
-func (t termSizes) Next() *remotecommand.TerminalSize {
-	select {
-	case s, ok := <-t.sizes:
-		if !ok {
-			return nil
-		}
-		return &remotecommand.TerminalSize{Width: s.Width, Height: s.Height}
-	case <-t.ctx.Done():
-		return nil
-	}
 }
 
 // GetStatsSummary has no pod statistics: the jobs' usage is the site's. The

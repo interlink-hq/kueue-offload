@@ -66,8 +66,7 @@ Kueue holds `podSetUpdates` immutable while the check stays `Ready` (its Workloa
 node: the controller binds the pods to it, the node shows on each the state of its member, and
 owners end from their pods ([Owners](#owners), [Virtual node](#virtual-node)).
 
-Admitting at submit instead would make every retry and start-estimate deferral before the start
-evict an admitted Workload, and Kueue deletes the pods of an evicted plain-pod Workload (`Stop` of
+Admitting at submit instead would make every retry before the start evict an admitted Workload, and Kueue deletes the pods of an evicted plain-pod Workload (`Stop` of
 its pod integration): a notebook or a pipeline step would be killed instead of requeued. Admitting
 at the start keeps every path before it as it is, for every kind; the cost is that the pods appear
 only when the job starts. Kueue counts a Workload's `maximumExecutionTimeSeconds` from admission,
@@ -87,39 +86,6 @@ QOS took one job per user.
 
 An executor that stops answering is noticed by its heartbeat ([Executor health](#executor-heartbeat)).
 
-### Start estimate
-
-By default the executor submits an attempt at once and the job waits in the site's queue; the
-quota stays reserved meanwhile. On a plugin that lists the capability `estimate`, the executor asks the API server's `/estimate`,
-before it creates anything of an attempt, when the site would start a job of the Workload's shape
-([backends.md](backends.md) 3.1). It records the answer in the request's `status.estimate`
-(`probeTime`, `nodes`, and `startTime`, or `reason` and `message` when the site gave none) and
-submits nothing on that pass; on the next pass, a `pollInterval` later, it submits if the check is
-still `Pending` (or `Ready`, for an attempt retried in place). A 502 whose text names a submit limit
-(`QOSMaxSubmitJob...`, `AssocMaxSubmitJob...`, `MaxSubmitJobLimit`) is recorded without `startTime`,
-with the limit's name as `reason`. Any other failure, unreadable capabilities included, is logged
-and the job goes without an estimate. The executor stops asking once the attempt's stage-in started
-or its job was submitted.
-
-While no job is submitted, the controller shows the estimate in the check message: `Slurm expects
-to start N node(s) at <UTC>`. With the OffloadConfig's `maxStartDelay` set, when `startTime -
-probeTime` is above `maxStartDelay` or there is no `startTime`, it deletes the attempt's request and
-deactivates the Workload (`spec.active: false`) for `deferInterval` (default 30s), recording when
-in the annotation `offload.interlink.eu/deferred-until`. Every deferral waits the same
-`deferInterval`, never the `retryStrategy` backoff: it waits for the site and is not a failure, so
-a job queued behind another starts soon after the site frees a slot. Kueue evicts a
-deactivated Workload at once, which releases the quota, so that a job the site would keep waiting
-does not hold the project's quota meanwhile. The check stays `Pending` with `..., in <s> s: Workload
-deactivated until <UTC>, quota released` (event `Deferred`). When that time comes the controller
-sets `spec.active` back and drops the annotation (event `Reactivated`), and Kueue queues the
-Workload again; a Workload deactivated without the annotation stays inactive. A `Retry` with
-`requeueAfterSeconds` would not do: Kueue 0.16.9 keeps the reservation until
-`status.requeueState.requeueAt` and evicts only then. These deferrals never reject the
-Workload: the next attempt's `spec.deferrals` is the previous one's plus one, and [Retries](#retries)
-count `attempt - 1 - deferrals` against `backoffLimitCount`. A submitted job, or an attempt whose
-stage-in started, is never deferred. Without `maxStartDelay` the estimate only shows in the
-message, and the attempt is submitted on the next pass.
-
 ### Retries
 
 A job is lost when the executor reports it `Evicted` (cancelled outside the executor, or a rank
@@ -136,13 +102,11 @@ provisioning check does:
    evicts the Workload, which releases the quota, and queues it again at once.
 4. At the next reservation the controller creates the next attempt's OffloadRequest.
 
-The retries spent are the attempt's number less one less the attempts the start estimate deferred,
-read from the request (`spec.attempt`, `spec.deferrals`; [Start estimate](#start-estimate)), not
+The retries spent are the attempt's number less one, read from the request (`spec.attempt`), not
 from Kueue's `retryCount`: Kueue drops the state of a check that covers only some flavors, its
 `retryCount` included, when it evicts the Workload. The deleted request keeps the controller's
 finalizer `offload.interlink.eu/attempt`, and with it the attempt number, until the next attempt
-exists or the Workload can have none (it went, finished or was deactivated, other than by a
-deferral). The next attempt is one past the newest request of the check, deleted ones included,
+exists or the Workload can have none (it went, finished or was deactivated). The next attempt is one past the newest request of the check, deleted ones included,
 and past Kueue's `retryCount` while the check state holds one; every new reservation after an
 eviction is an attempt, whatever evicted the Workload.
 
@@ -153,8 +117,7 @@ a plain pod, a pod group or a notebook's pod is retried in place: the check stay
 quota held, the controller deletes the request (the executor cancels the job), computes the delay
 as `UpdateAdmissionCheckRequeueState` does for that retry, records when in the Workload annotation
 `offload.interlink.eu/next-attempt-at`, and creates the next attempt once that time passed. The
-pods stay, `Pending` meanwhile. A start estimate defers such an attempt by `deferInterval` the same
-way, without deactivating the Workload.
+pods stay, `Pending` meanwhile.
 
 Once `backoffLimitCount` retries were spent the owner fails ([Owners](#owners)); 0 fails it at the
 first loss. The three limits are OffloadConfig's `retryStrategy`, which has
@@ -246,20 +209,18 @@ Per Workload, for each of its checks this controller serves:
 | Situation | Action |
 | --- | --- |
 | `Finished=True` | delete a live request whose job did not end (a RayJob that KubeRay completed, a pod group whose pods a user deleted), which cancels the job; an ended request stays until the Workload goes, and with it the job directory, so the logs stay readable |
-| no `QuotaReserved=True`, evicted or deactivated | delete the live requests ([Workload deletion](#workload-deletion)); a Workload a deferral deactivated is reactivated when its `offload.interlink.eu/deferred-until` time comes ([Start estimate](#start-estimate)) |
+| no `QuotaReserved=True`, evicted or deactivated | delete the live requests ([Workload deletion](#workload-deletion)) |
 | check `Retry` or `Rejected` | nothing (`Retry`: Kueue evicts next; `Rejected`: Kueue deactivates) |
 | check `Pending`, no OffloadConfig | nothing, requeue after a minute (the check is inactive) |
 | reserved, owner of an unsupported kind | check `Rejected` |
 | reserved, no live request | create the next attempt's OffloadRequest ([The OffloadRequest](#the-offloadrequest)); with the check `Ready`, an attempt retried in place, once its `offload.interlink.eu/next-attempt-at` passed ([Retries](#retries)). Refusals found while building it (account label, flavors, time limit) fail the owner ([Owners](#owners)) |
-| a live request | map its status, newest first in this order: `Accepted=False`: the owner fails with the condition's message ([Owners](#owners)); the job started or `Finished=True`: check `Ready` with `podSetUpdates` and the state in the message (`job N running on <node> since <start>`, `job N completed`, `job N failed: <message>`), and a Ray owner whose job ended is deactivated (its check stays `Pending` if it was, so that KubeRay makes no pods the deactivation would remove); `Evicted=True`: [Retries](#retries) (`job N cancelled: <message>`); no heartbeat for `executorLostTimeout`: [Retries](#retries); `QuotaReserved=True` for `maxQueueTime` without `Admitted`: [Retries](#retries); no job submitted and a `status.estimate` beyond `maxStartDelay`: Workload deactivated for `deferInterval`, check `Pending` ([Start estimate](#start-estimate)); otherwise `Pending` with the state in the message |
+| a live request | map its status, newest first in this order: `Accepted=False`: the owner fails with the condition's message ([Owners](#owners)); the job started or `Finished=True`: check `Ready` with `podSetUpdates` and the state in the message (`job N running on <node> since <start>`, `job N completed`, `job N failed: <message>`), and a Ray owner whose job ended is deactivated (its check stays `Pending` if it was, so that KubeRay makes no pods the deactivation would remove); `Evicted=True`: [Retries](#retries) (`job N cancelled: <message>`); no heartbeat for `executorLostTimeout`: [Retries](#retries); `QuotaReserved=True` for `maxQueueTime` without `Admitted`: [Retries](#retries); otherwise `Pending` with the state in the message |
 
 The check messages: `StagingOut`: `job N ended, staging out: <message>`; `Admitted`: `job N
 running on <node> since <start>`; `QuotaReserved`: `job N queued (<reason>): <message>`;
 `StagingIn`: `staging in: <message>`; a reason or message and no condition: `waiting to submit
-(<reason>): <message>`; a `status.estimate` and no job yet: `Slurm expects to start N node(s) at
-<UTC>`; `Accepted`: `accepted by the executor in namespace X`; nothing yet:
-`waiting for the executor in namespace X`. With no heartbeat for twice `pollInterval` the message is
-`no executor answering in namespace X since <time>` instead. A live request is looked at again every
+(<reason>): <message>`; `Accepted`: `accepted by the executor in namespace X`; nothing yet:
+`waiting for the executor in namespace X`. A live request is looked at again every
 `pollInterval`, and on every change of it.
 
 The account is the ClusterQueue's label `hpc.interlink.eu/account`, which the membership controller
@@ -277,8 +238,7 @@ site's limit is the backstop. At the flavor's limit, or when the start is seen m
 late (an executor down when the job starts), whichever comes first ends the job. A job past
 `interlink.eu/time-limit` alone ends `Failed` by the site's limit, as on the virtual kubelet: an
 owner whose controller waits for a final state (a Katib trial, a TrainJob) sets that annotation,
-not Kueue's label. The `/estimate` probe takes the flavor's `--time` when its flags carry one, the
-one the job gets. The request's
+not Kueue's label. The request's
 `spec.maximumExecutionTimeSeconds` carries that wall time:
 
 ```yaml
@@ -308,9 +268,7 @@ Check state writes are server-side apply patches of `status.admissionChecks` (a 
 happens only when the state or the message changed, and `lastTransitionTime` moves only with the
 state; a `Ready` write also carries the `podSetUpdates` ([The check goes Ready when the job
 starts](#the-check-goes-ready-when-the-job-starts)). Events on the Workload: `Submitted` for each
-attempt, `Running` when a job runs or moves node, `Completed`, `Failed`, `Retry`, `Deferred` and
-`Reactivated` ([Start estimate](#start-estimate)), `Rejected`, and `ExecutorUnreachable` when the
-heartbeat stops.
+attempt, `Running` when a job runs or moves node, `Completed`, `Failed`, `Retry` and `Rejected`.
 
 ## The OffloadWorker
 
@@ -368,7 +326,6 @@ spec:
     secretRefs: [hf-token]
     configMapRefs: [train-config]
   maximumExecutionTimeSeconds: 14400   # the job's wall time (Offload controller behaviour)
-  deferrals: 0                 # earlier attempts the start estimate deferred
   priority: 100
 ```
 
@@ -399,18 +356,17 @@ The executor of the namespace whose site is `spec.site` takes a request by addin
 | Field | Meaning |
 | --- | --- |
 | `lastSyncTime` | the heartbeat, on every poll, also when nothing changed ([Executor heartbeat](#executor-heartbeat)) |
-| condition `Accepted` | `True` once taken; `False` for a permanent refusal, with the refusal as message: an account not in `AllowedAccounts`, a site it does not serve, a member outside the site's `Resources` or a Slurm option outside its `AllowedFlags` ([Configuration](#configuration)), a request its Workload does not match (below), PodSets of one allocation with different annotations (or, with a launcher, different containers), several pods in one allocation, or one that names a site launcher, on a plugin that does not list `pod-group`, exposed ports or reverse forwards on a site with no `Shadow.LoginHost`, more than 9999 members, a stage path outside the staging volumes or on a volume whose claim the namespace lacks, a failed stage-in, a reference it cannot read, a token it may not request, the plugin refusing the job with 400, 403 or 422 |
+| condition `Accepted` | `True` once taken; `False` for a permanent refusal, with the refusal as message: an account not in `AllowedAccounts`, a site it does not serve, a member outside the site's `Resources` or a Slurm option outside its `AllowedFlags` ([Configuration](#configuration)), a request its Workload does not match (below), PodSets of one allocation with different annotations (or, with a launcher, different containers), several pods in one allocation, or one that names a site launcher, on a plugin that does not list `pod-group-create`, exposed ports or reverse forwards on a site with no `Shadow.LoginHost`, more than 9999 members, a stage path outside the staging volumes or on a volume whose claim the namespace lacks, a failed stage-in, a reference it cannot read, a token it may not request, the plugin refusing the job with 400, 403 or 422 |
 | condition `StagingIn` | `True` while the stage-in Job runs |
 | condition `QuotaReserved` | `True` once the job is submitted and waits in the site's queue; its `lastTransitionTime` starts `maxQueueTime` |
 | condition `Admitted` | `True` while a container of a rank runs, or the head has a node; `False` while the job waits in the site's queue, also while ranks of independent pods wait for the site after the others ended |
 | condition `StagingOut` | `True` while the stage-out Job of an ended job runs |
 | condition `Finished` | `True` once every rank ended and staging out is done: reason `Succeeded` (every rank exited 0) or `Failed`, with the message saying why (the failed rank, `SlurmJobTimeout`, `OOMKilled`, the site refusing the job, a failed stage-out) |
-| condition `Evicted` | `True` when the job was lost: a container terminated with reason `Cancelled` (cancelled outside the executor), or a rank missing from the plugin's status for `Executor.LostTimeout` (reason `Vanished`); `False` with reason `RankMissing` while a rank is missing, since its `lastTransitionTime` |
+| condition `Evicted` | `True` when the job was lost: a container terminated with reason `Cancelled` (cancelled outside the executor; the Slurm plugin reports it since 0.6.4-pre3, https://github.com/interlink-hq/interlink-slurm-plugin/pull/184), or a rank missing from the plugin's status for `Executor.LostTimeout` (reason `Vanished`); `False` with reason `RankMissing` while a rank is missing, since its `lastTransitionTime` |
 | `reason`, `message` | what it is doing or waiting for: the first waiting container's reason and message of a queued job; for a submit refused for now (staging in, the plugin's 503, a cluster read that failed) why |
 | `jobID`, `nodeName`, `nodes`, `socketDir`, `startTime`, `completionTime` | as the plugin's `/status` reports them; for independent pods `jobID` lists every rank's job, comma-separated, or the first and the last past eight; `nodeName` is the head rank's node, the one the shadow tunnels to |
 | `ranks[]` | `rank`, `podUID` (empty for a rank of independent pods that waits for the site), `jobID` (for independent pods the one `/create` named), `nodeName` (the member's compute node), `state` (`queued`, `running`, `completed`, `failed`), `exitCode`, `containers` and `initContainers` (`corev1.ContainerStatus` as the plugin reports them); what the rank's pod on the virtual node shows ([Virtual node](#virtual-node)) |
-| `shadow` | while the job tunnels: `deployment`, `service` of the shadow; `podIP` and `ready` (its `Ready` condition) of its pod, a ready one if there is one, pods being deleted left out; rank 0's pod on the virtual node takes that IP |
-| `estimate` | the site's start estimate asked before the attempt was submitted: `probeTime`, `nodes`, `startTime`, or `reason` and `message` when the site gave none ([Start estimate](#start-estimate)) |
+| `shadow` | while the job tunnels: `deployment`, `service` of the shadow; `podIP` and `ready` (its `Ready` condition) of its pod, a ready one if there is one, pods being deleted left out; rank 0's pod on the virtual node takes that IP. Set, empty and not ready, from the job's start until the shadow is made |
 
 When a request is deleted, the executor cancels its job unless it ended (`/delete` for every
 member the plugin has, which also removes its files), deletes the shadow objects and the stage-in
@@ -464,10 +420,12 @@ each rule.
 ### Executor heartbeat
 
 `lastSyncTime` (the request's creation before the first one) tells the controller that an
-executor answers in the namespace. With none for twice the OffloadConfig's `pollInterval` the
-check message says `no executor answering in namespace X since <time>`; with none for
-`executorLostTimeout` the check goes to `Retry`, as MultiKueue's `workerLostTimeout`. Executors
-therefore poll at least every `pollInterval` (`Executor.PollInterval`). An executor that cannot
+executor answers in the namespace. With none for `executorLostTimeout` the check goes to `Retry`
+with `no executor answering in namespace X since <time>`, as MultiKueue's `workerLostTimeout`. A
+shorter silence says nothing: an executor writes its heartbeat once per poll, after that poll's
+site calls, and those may take minutes (a submit over ssh). So an executor's poll interval
+(`Executor.PollInterval`) plus the site calls of one poll must stay well under
+`executorLostTimeout`. An executor that cannot
 reach the interLink API server or the plugin writes no heartbeat, so such a failure also ends in
 `Retry`. Polls stop once the job finished or was lost. Only the site's facts make a check inactive
 ([Admission check](#admission-check)), never one tenant's executor.
@@ -475,9 +433,9 @@ reach the interLink API server or the plugin writes no heartbeat, so such a fail
 ## Executor HTTP API
 
 Submitting a job, reading its state and cancelling it go through the OffloadRequest. What remains
-over HTTP is the job's log, which the offload controller's virtual node reads for `kubectl logs`
-([Virtual node](#virtual-node)), at the OffloadConfig's `executorService` and `executorPort` in
-the request's namespace: plain text answers, no wire types. `pkg/executorapi` holds the names the
+over HTTP is the job's log, which the offload controller's virtual node calls for
+`kubectl logs` ([Virtual node](#virtual-node)), at the OffloadConfig's
+`executorService` and `executorPort` in the request's namespace: plain text answers, no wire types. `pkg/executorapi` holds the names the
 executor shares with the controller and the API server (`GetLogsPath` and the query parameters).
 
 ### GET /getLogs
@@ -497,6 +455,11 @@ as the plugin returns it (for Slurm, the job's `job.out` and the container's out
 instance), `tail` with `limitBytes` and `sinceSeconds` with `sinceTime` (the interLink API server
 refuses both pairs), a `sinceTime` that does not parse, and, without `follow`, a rank whose job
 has not started or that waits for the site (`container <c> of rank <n> is waiting to start`).
+A container the job does not run for the rank (its PodSet's template lacks it once the owner's
+annotations are merged and the init containers `interlink.eu/disable-offload-init-containers`
+names are dropped) is a 400 with the header `X-Kueue-Offload-Not-Run: true`; the node answers it
+with an empty log when the pod has the container, so that `kubectl logs --all-containers` shows
+the others.
 
 The logs are those of the Workload's newest submitted request that still carries the executor's
 finalizer; with none, 404. A followed log starts once the job ran (the request's `startTime`,
@@ -511,15 +474,6 @@ answer, and `kubectl logs -f` ends.
 
 No authentication: the sample's NetworkPolicy lets only the offload controller's pods (namespace
 `kueue-offload`, label `app: kueue-offload`) reach the port.
-
-### /exec
-
-Query: `workloadUID`, `rank` and `container` (default: the member's first), then the kubelet's exec
-parameters (`command`, `tty`, `input`, `output`, `error`), in the kubelet's exec protocol (SPDY or
-WebSocket). A running rank's stream goes to the plugin's `/exec` at `InterLink.PluginURL` with
-`namespace`, `pod` (the member's UID at the plugin), `container` and `node` (its compute node). 501
-without `PluginURL`, 404 for no job, 400 for an unknown rank or container or a rank that does not
-run.
 
 ### GET /healthz
 
@@ -566,8 +520,7 @@ which changes nothing.
    except deleting an ended job's shadow once.
 4. No job yet: read the request again from the API server, check its shape, its sizing and
    flags, its Workload and the earlier attempts (refuse, or wait with the reason in the status),
-   set `Accepted=True`, and submit, staging in first; on a plugin that lists `estimate`, ask the
-   start estimate once first ([Start estimate](#start-estimate)) and submit on a later pass.
+   set `Accepted=True`, and submit, staging in first.
 5. A submitted job: create the ranks of independent pods that wait for the site (after reading
    the request again), read the job's state through `/status`, ensure the shadow, run the
    stage-out, and write the status with the heartbeat, or without one when the API server or the
@@ -593,7 +546,7 @@ InterLink:
   URL: http://127.0.0.1:3000   # the interLink API server
 Executor:
   Namespace: ""            # empty: read from the ServiceAccount namespace file
-  PollInterval: 15s        # the default; at most the OffloadConfig's pollInterval
+  PollInterval: 15s        # the default; with a poll's site calls, well under executorLostTimeout
   KubernetesAPI:           # the API server as a job reaches it; empty Host: not set
     Host: ""
     Port: ""
@@ -612,7 +565,7 @@ Sites:
       Flavors: [default]
 Shadow:
   Enabled: true            # shadows for jobs that expose ports or tunnel back
-  Image: ghcr.io/interlink-hq/interlink/ssh-tunnel:0.6.3-pre2
+  Image: ghcr.io/interlink-hq/interlink/ssh-tunnel:0.6.4-pre2
   LoginHost: login.hpc-a.example.org   # empty: no shadows; ports and reverse forwards refused
   User: alice
   Port: 22                 # 0: 22
@@ -670,9 +623,8 @@ never on the flavor's PodSet annotations, which are the site's. Refusals are per
 `Staging.DeleteGrace` is how long after a started job's request is deleted the copy back starts, so
 that the cancelled job stops writing first; `Staging.StageOutTimeout` is the stage-out Job's
 `activeDeadlineSeconds`, and the longest a deleted request waits for it.
-The plugin needs a pod group to run as one job: for Slurm, `GangSchedulingEnabled: true` (and a
-`GangTimeout`, 10 minutes in the sample) in its own configuration, which makes its ping list
-`pod-group`.
+The plugin needs a pod group to run as one job: for Slurm, `GangSchedulingEnabled: true` in its own
+configuration, which makes its ping list `pod-group-create`.
 
 ### Workload shapes
 
@@ -682,11 +634,11 @@ pings update them too. A missing field, or an answer that is not JSON, means non
 ping keeps the last answer. A submit that needs them before the first answer pings at once; a
 failed ping leaves the request waiting without a heartbeat.
 
-| Shape (Workload PodSets) | Plugin that lists `pod-group` | Plugin without it |
+| Shape (Workload PodSets) | Plugin that lists `pod-group-create` | Plugin without it |
 | --- | --- | --- |
 | one pod that names no site launcher: a single pod, a Job with parallelism 1 | one job | one job |
-| one pod that names a site launcher (`interlink.eu/launcher`, on its template, the owner or the flavor): a 1-node TrainJob, a Ray owner of its head alone | one allocation of one node, a pod group of one, which the plugin starts through the launcher | refused (`Accepted=False`) naming the launcher and `pod-group` |
-| several pods: a Job with parallelism N, a pod group, a JobSet, a TrainJob | one allocation, ranks numbered across the PodSets | refused (`Accepted=False`) naming `pod-group` and `offload.interlink.eu/independent-pods` |
+| one pod that names a site launcher (`interlink.eu/launcher`, on its template, the owner or the flavor): a 1-node TrainJob, a Ray owner of its head alone | one allocation of one node, a pod group of one, which the plugin starts through the launcher | refused (`Accepted=False`) naming the launcher and `pod-group-create` |
+| several pods: a Job with parallelism N, a pod group, a JobSet, a TrainJob | one allocation, ranks numbered across the PodSets | refused (`Accepted=False`) naming `pod-group-create` and `offload.interlink.eu/independent-pods` |
 | several pods, `offload.interlink.eu/independent-pods: "true"` on every template | one job per pod | one job per pod |
 
 The owner's annotation reaches every template ([Owner annotations](#owner-annotations)). Counts come
@@ -697,11 +649,12 @@ or mark the owner independent.
 ### How the executor builds the members
 
 The executor expands each PodSet into `count` member pods that exist only in its memory and sends
-each to `/create`, in rank order. Each template first gets the request's `ownerAnnotations` it
+them in rank order: a pod group's in one `/createPodGroup`, any other member to `/create`. Each template first gets the request's `ownerAnnotations` it
 does not set itself, and then loses the init containers that its
 `interlink.eu/disable-offload-init-containers` names (comma separated, as the virtual kubelet reads
 it) and the volumes that only they mount. The virtual kubelet runs them on the cluster, in the
-shadow; here they run nowhere (the pod on the virtual node shows them terminated). A site sets it
+shadow; here they run nowhere (the pod on the virtual node shows them terminated, and their log,
+which the node answers without asking the executor, is empty). A site sets it
 by admission policy for an
 init container that cluster policies inject into every pod and that breaks the site's container
 hooks. Members are numbered across the PodSets in request order,
@@ -719,13 +672,11 @@ and `<count>` below is the total of every PodSet's count:
   also Kueue's pod-group label
   `kueue.x-k8s.io/pod-group-name: <workloadUID>` and annotation
   `kueue.x-k8s.io/pod-group-total-count: "<count>"`, and the Slurm plugin's `interlink.eu/gang-rank`
-  and `interlink.eu/gang-role` (member 0 of the first PodSet is the head), so the plugin's gang path
-  buffers the members and submits one `sbatch --nodes=<count>`. When the head names no launcher
+  and `interlink.eu/gang-role` (member 0 of the first PodSet is the head), so the plugin submits one
+  `sbatch --nodes=<count>`. When the head names no launcher
   (`interlink.eu/launcher`), the members also carry `interlink.eu/gang-end: all`: each runs its own
-  command to its end, as a JobSet's replicas do, instead of ending with the head. It answers the members before the
-  last with no job ID; the job ID is the last non-empty one. A plugin that lists `pod-group-create`
-  gets the members in one `/createPodGroup`, in rank order, and answers every one with the
-  job ID ([backends.md](backends.md) 3.3). Independent pods carry none of these
+  command to its end, as a JobSet's replicas do, instead of ending with the head. The members go in one `/createPodGroup`, in
+  rank order, and the plugin answers every one with the job ID ([backends.md](backends.md) 3.2). Independent pods carry none of these
   keys, and each member's answer names its own job. When the site refuses an independent member
   for now (a 503, such as a per-user job limit), the members it took stay: the rest are recorded
   as ranks without a `podUID`, each later poll creates them in rank order, the request's reason
@@ -762,13 +713,13 @@ and `<count>` below is the total of every PodSet's count:
   volume becomes a projected one), as the virtual kubelet builds it; the API server hands each
   container the data of the volumes it mounts, and the plugin writes them.
 
-A `/create` that fails makes the executor `/delete` the members created so far, which also drops
-the ones a pod group buffers; a `/createPodGroup` that fails, or answers other than one job for
-every member in rank order, makes it `/delete` them all, except a 404 from an API server without
-the route, after which the members go to `/create`. A 503 leaves the request waiting, with the
+A `/create` that fails makes the executor `/delete` the members created so far; a
+`/createPodGroup` that fails, or answers other than one job for every member in rank order, makes
+it `/delete` them all. A 503 leaves the request waiting, with the
 plugin's text as message and a heartbeat; a 400, 403 or 422 refuses it (`Accepted=False`) with
 the plugin's text; anything else leaves it waiting without a heartbeat ([backends.md](backends.md)
-3.4).
+3.3). The Slurm plugin's `/createPodGroup` answers so; its `/create` does since 0.6.4-pre3
+(https://github.com/interlink-hq/interlink-slurm-plugin/pull/184), and on 0.6.4-pre2 answers 504, which reads as a site that cannot be reached.
 
 `/status` sends every created member with `status.phase` `Pending` until a rank ran, then
 `Running`: the API server asks the plugin again only for pods in one of those phases. Values of
@@ -914,12 +865,12 @@ Here, as on the virtual kubelet:
 - Once the job started the pod is ungated and bound to the site's node, which reports it `Running`
   with the shadow's IP ([Virtual node](#virtual-node)). The Service selects the pod as on any
   cluster, so its endpoint is the shadow, which forwards the pod's ports.
-- The pod is `Ready` when the shadow is ready, the job is not staging out, and every container
+- The pod is `Ready` when the shadow is ready and has an IP, the job is not staging out, and every container
   with a `readinessProbe` in the request's template is ready in the rank's status: the site runs
   the probe in the job, for example a notebook's test of the socket its server listens on. The
   StatefulSet counts it ready, and the notebook controller copies `readyReplicas` to the Notebook.
 - `kubectl logs` of the pod, and the UI's log tab, show the job's output; `kubectl exec`, and the
-  UI's terminal, run a command on the member's compute node where the site offers exec (below).
+  UI's terminal, are not supported (below).
 - A job that stops without ending (requeued at the site, lost, retried in place) shows the pod
   `Pending` until the next attempt runs; at the end the pod takes the rank's terminal state.
 
@@ -990,23 +941,17 @@ taint) is left as it is.
 
 Logs: `kubectl logs <pod>` reaches the node's kubelet API, which asks the executor of the pod's
 namespace (`GET /getLogs` with the Workload's UID, the rank and the container) at the
-OffloadConfig's `executorService` and `executorPort`, and streams the answer: `-f`, `--tail` and
-`--limit-bytes` as on any pod, `--since`, `--since-time` and `--timestamps` as the plugin gives them
-(the Slurm plugin writes no timestamps), `--previous` refused ([GET /getLogs](#get-getlogs)).
-Nothing is stored in the cluster, so no kubelet log file bounds a large log.
+OffloadConfig's `executorService` and `executorPort`, and streams the answer: `-f` as on any pod,
+`--tail`, `--limit-bytes`, `--since`, `--since-time` and `--timestamps` as the plugin gives them
+(the Slurm plugin writes no timestamps), `--previous` refused ([GET /getLogs](#get-getlogs)). The
+Slurm plugin answers `--tail` and `--limit-bytes` as a kubelet does, and follows a log on a
+network filesystem, since 0.6.4-pre3 (https://github.com/interlink-hq/interlink-slurm-plugin/pull/185); on 0.6.4-pre2 `--tail` and `--limit-bytes` return one line or
+byte too many, and can panic. Nothing is stored
+in the cluster, so no kubelet log file bounds a large log.
 
-`kubectl exec` goes the same way (`RunInContainer`, executor `/exec`): the node opens the kubelet's
-exec protocol to the executor, which checks that the rank runs and passes the stream, protocol
-upgrade and all, to the plugin's `/exec` (the executor's `InterLink.PluginURL`, since interLink's
-API server has no exec call), with the member's pod UID at the plugin and its compute node. The
-Slurm plugin runs there, through its `ExecPrefix` (an ssh to the node through the login node, for
-example), `exec-<container>.sh`, which it wrote at submit in the pod's files directory: the
-container's runtime command, image, mounts and environment, with the command given in place of the
-container's. The command so runs in a new container of the pod's image next to the running one, not
-in its processes' namespaces; a terminal gets its first size, later resizes are not passed on; the
-exit code is the command's. A plugin without `ExecPrefix` answers 501 and kubectl prints why; so
-does an executor without `PluginURL`. Attach is not supported. `kubectl port-forward` to a pod's
-Service reaches the shadow.
+`kubectl exec`, attach and `kubectl port-forward` to the pod are not supported: the node answers
+501. A port of rank 0 is reached through the shadow (its Service, or `kubectl port-forward` to the
+shadow's own Service, whose pod runs on a cluster node).
 
 Kubelet API (`pkg/node/server.go`): one HTTPS listener on `:10250` for every node of the
 controller. Clients are authenticated as a kubelet does, with the API server's client CA
@@ -1229,7 +1174,10 @@ into env goes into the template's annotation `hpc.interlink.eu/secret-versions` 
 comma-separated), so a replaced Secret rolls a Deployment and replaces a Job at the next pass. While
 a Secret is missing, the version the live object carries is kept, so a running executor is not torn
 down. RBAC cannot restrict `get` to metadata; the code never reads data, and the tests count every
-typed Secret call. A missing Secret is still found from the executor Deployments the controller
+typed Secret call. In the same way, a hash of the data of the rendered ConfigMaps a pod template
+mounts or reads into env goes into its annotation `hpc.interlink.eu/config-hash`, so a change of
+the executor's rendered configuration alone rolls it too. A missing Secret is still found from the
+executor Deployments the controller
 created: when one is not available because a Secret it references is missing, it records that on
 the namespace, with an Event and the annotation `hpc.interlink.eu/<site>-executor: missing
 credentials`.

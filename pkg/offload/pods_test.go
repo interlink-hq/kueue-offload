@@ -211,7 +211,7 @@ func TestRetryInPlace(t *testing.T) {
 				e.now = e.now.Add(time.Second)
 				e.reconcile()
 				next := e.request(attempt + 1)
-				if next.Spec.Deferrals != 0 || !next.DeletionTimestamp.IsZero() {
+				if !next.DeletionTimestamp.IsZero() {
 					t.Fatalf("attempt %d: next request %+v", attempt, next.Spec)
 				}
 				if st := e.check("hpc-a"); st.State != kueue.CheckStateReady || st.Message != "waiting for the executor in namespace alice" {
@@ -273,43 +273,4 @@ func TestRetryInPlaceReadsTheBackoffFromTheServer(t *testing.T) {
 	if _, ok := e.requests()[requestOf(2)]; ok {
 		t.Errorf("next attempt during the backoff")
 	}
-}
-
-// An attempt made in place that the start estimate defers waits deferInterval
-// in place, never deactivating the Workload, and counts as a deferral.
-func TestDeferInPlace(t *testing.T) {
-	e := startedPods(t, 1, withMaxStartDelay(5*time.Minute))
-	e.report(1, e.evicted("node failure"))
-	e.reconcile()
-	e.executorLetsGo(1)
-	e.now = e.now.Add(time.Minute)
-	e.reconcile()
-	e.takes(2)
-	e.report(2, e.estimated(time.Hour))
-	e.drainEvents()
-	if res := e.reconcile(); res.RequeueAfter != 30*time.Second {
-		t.Errorf("requeued after %v, want deferInterval", res.RequeueAfter)
-	}
-	at := e.now.Add(30 * time.Second).UTC().Format(time.RFC3339)
-	want := "Slurm expects to start 1 node(s) at 2026-10-29T11:01:00Z, in 3600 s: next attempt at " + at + ", quota kept"
-	if st := e.check("hpc-a"); st.State != kueue.CheckStateReady || st.Message != want {
-		t.Errorf("check %s %q, want Ready %q", st.State, st.Message, want)
-	}
-	wl := e.workload()
-	if !ptr.Deref(wl.Spec.Active, true) || wl.Annotations[NextAttemptAnnotation] != at || wl.Annotations[DeferredUntilAnnotation] != "" {
-		t.Errorf("Workload active %v, annotations %v", wl.Spec.Active, wl.Annotations)
-	}
-	if !hasEvent(e.drainEvents(), "Normal Deferred "+want) {
-		t.Errorf("no Deferred event")
-	}
-	if q := e.request(2); q.DeletionTimestamp.IsZero() {
-		t.Errorf("deferred request not deleted")
-	}
-	e.executorLetsGo(2)
-	e.now = e.now.Add(30 * time.Second)
-	e.reconcile()
-	if q := e.request(3); q.Spec.Deferrals != 1 {
-		t.Errorf("attempt 3: deferrals %d, want 1", q.Spec.Deferrals)
-	}
-	e.readyWrites()
 }

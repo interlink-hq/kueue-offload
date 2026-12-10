@@ -80,7 +80,7 @@ func compilePolicy(t *testing.T, p *admissionregistrationv1.ValidatingAdmissionP
 		conds = append(conds, vc)
 	}
 	none := c.CompileCondition(nil, opts, environment.NewExpressions)
-	return validating.NewValidator(c.CompileCondition(conds, opts, environment.NewExpressions), nil, none, none, p.Spec.FailurePolicy)
+	return validating.NewValidator(c.CompileCondition(conds, opts, environment.NewExpressions), nil, none, none, p.Spec.FailurePolicy, nil)
 }
 
 func TestOffloadRequestPolicyMatches(t *testing.T) {
@@ -200,7 +200,7 @@ func TestOffloadRequestPolicy(t *testing.T) {
 			}
 			newObj, oldObj := toObject(obj), toObject(tc.old)
 			attr := admission.NewAttributesRecord(newObj, oldObj, gvk, ns, obj.Name, gvr, tc.sub, tc.op, nil, false, &user.DefaultInfo{Name: tc.user})
-			res := v.Validate(context.Background(), gvr, &admission.VersionedAttributes{Attributes: attr, VersionedKind: gvk, VersionedObject: newObj, VersionedOldObject: oldObj},
+			res := v.Validate(context.Background(), gvr, &admission.VersionedAttributes{Attributes: attr, VersionedKind: gvk, VersionedObject: admission.NewLazyObject(newObj), VersionedOldObject: admission.NewLazyObject(oldObj)},
 				nil, nil, celconfig.RuntimeCELCostBudget, nil)
 			var denied []string
 			for _, d := range res.Decisions {

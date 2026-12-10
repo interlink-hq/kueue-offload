@@ -1,5 +1,12 @@
 package v1alpha1
 
+import (
+	"errors"
+	"strconv"
+
+	corev1 "k8s.io/api/core/v1"
+)
+
 // SchedulerName is the schedulerName of the pods of an offloaded Workload. No
 // scheduler serves it: the offload controller binds those pods to its virtual
 // node.
@@ -26,3 +33,17 @@ const FailedAnnotation = "offload.interlink.eu/failed"
 
 // NodeName is the name of the virtual node of an OffloadConfig: the site's name and "-vk".
 func NodeName(offloadConfig string) string { return offloadConfig + "-vk" }
+
+// PodRank is the rank in pod's RankAnnotation; ok is false when it has none,
+// and err says why a value is not a rank.
+func PodRank(pod *corev1.Pod) (rank int32, ok bool, err error) {
+	v, ok := pod.Annotations[RankAnnotation]
+	if !ok {
+		return 0, false, nil
+	}
+	n, err := strconv.ParseInt(v, 10, 32)
+	if err != nil || n < 0 {
+		return 0, false, errors.New(RankAnnotation + " " + strconv.Quote(v) + " is not a rank")
+	}
+	return int32(n), true, nil
+}

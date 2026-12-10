@@ -41,7 +41,7 @@ func markIndependent(req *v1alpha1.OffloadRequest) *v1alpha1.OffloadRequest {
 	return req
 }
 
-// The shapes of backends.md 3.6, each with a plugin that lists pod-group and with
+// The shapes of backends.md 3.5, each with a plugin that lists pod-group-create and with
 // one that does not: a single pod always runs as one job, a gang runs as one
 // allocation or is refused naming the capability, and independent pods run as one
 // job each on either plugin.
@@ -74,7 +74,7 @@ func TestWorkloadShapes(t *testing.T) {
 					name += " with independent-pods"
 				}
 				if !podGroupCap {
-					name += ", plugin without pod-group"
+					name += ", plugin without pod-group-create"
 				}
 				n := workloadMembers(jobRequestOf(req))
 				want := oneJob
@@ -95,7 +95,7 @@ func TestWorkloadShapes(t *testing.T) {
 					q := e.take(req)
 					pods := e.plugin.createdPods()
 					if want == refused {
-						e.refusedWith(q, `capability "pod-group"`)
+						e.refusedWith(q, `capability "pod-group-create"`)
 						e.refusedWith(q, executorapi.IndependentPodsAnnotation)
 						if len(pods) != 0 {
 							t.Fatalf("%d /create calls for a refused gang", len(pods))
@@ -245,28 +245,28 @@ func TestCapabilities(t *testing.T) {
 		}
 	}
 	waitFor("at start", func(caps []string, known bool) bool { return known && len(caps) == 0 })
-	e.refusedWith(e.take(testRequest(2)), `capability "pod-group"`)
+	e.refusedWith(e.take(testRequest(2)), `capability "pod-group-create"`)
 
-	e.plugin.with(func(p *fakePlugin) { p.capabilities = []string{"other", CapabilityPodGroup} })
-	waitFor("after the plugin gained pod-group", func(caps []string, _ bool) bool { return slices.Contains(caps, CapabilityPodGroup) })
+	e.plugin.with(func(p *fakePlugin) { p.capabilities = []string{"other", CapabilityPodGroupCreate} })
+	waitFor("after the plugin gained pod-group-create", func(caps []string, _ bool) bool { return slices.Contains(caps, CapabilityPodGroupCreate) })
 	if q := e.submit(attempt(testRequest(2), 2)); q.Status.JobID != executorJobID {
-		t.Fatalf("a gang once the plugin lists pod-group: %+v", q.Status)
+		t.Fatalf("a gang once the plugin lists pod-group-create: %+v", q.Status)
 	}
 
 	e.plugin.with(func(p *fakePlugin) { p.pingBody = "ok" })
 	waitFor("after a plain text answer", func(caps []string, _ bool) bool { return len(caps) == 0 })
 	e.plugin.with(func(p *fakePlugin) { p.pingBody = `{"status": "ok"}` })
-	e.plugin.with(func(p *fakePlugin) { p.capabilities = []string{CapabilityPodGroup} })
+	e.plugin.with(func(p *fakePlugin) { p.capabilities = []string{CapabilityPodGroupCreate} })
 	time.Sleep(5 * capabilitiesInterval)
 	if caps, _ := capabilities(); len(caps) != 0 {
 		t.Fatalf("an answer without the field lists %v", caps)
 	}
 
 	e.plugin.with(func(p *fakePlugin) { p.pingBody = "" })
-	waitFor("after pod-group came back", func(caps []string, _ bool) bool { return slices.Contains(caps, CapabilityPodGroup) })
+	waitFor("after pod-group-create came back", func(caps []string, _ bool) bool { return slices.Contains(caps, CapabilityPodGroupCreate) })
 	e.plugin.srv.Close()
 	time.Sleep(5 * capabilitiesInterval)
-	if caps, _ := capabilities(); !slices.Contains(caps, CapabilityPodGroup) {
+	if caps, _ := capabilities(); !slices.Contains(caps, CapabilityPodGroupCreate) {
 		t.Fatalf("a failed read dropped the capabilities: %v", caps)
 	}
 }

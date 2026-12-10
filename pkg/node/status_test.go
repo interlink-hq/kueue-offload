@@ -56,8 +56,16 @@ func testPod(name string, rank string) *corev1.Pod {
 	}
 }
 
+// testWorkload is the Workload of testPod: one PodSet whose template has the
+// pod's containers.
 func testWorkload() *kueue.Workload {
-	return &kueue.Workload{ObjectMeta: metav1.ObjectMeta{Name: testWL, Namespace: testNS, UID: "uid-wl"}}
+	pod := testPod("", "")
+	return &kueue.Workload{
+		ObjectMeta: metav1.ObjectMeta{Name: testWL, Namespace: testNS, UID: "uid-wl"},
+		Spec: kueue.WorkloadSpec{PodSets: []kueue.PodSet{{
+			Name: "main", Count: 2, Template: corev1.PodTemplateSpec{Spec: pod.Spec},
+		}}},
+	}
 }
 
 // testRequest is a request of two members in one PodSet whose template gives
@@ -360,6 +368,16 @@ func TestPodStatusShadow(t *testing.T) {
 	if ok, msg := readyOf(podStatus(testPod("train-0", "0"), testWorkload(), q, 0, testHostIP, t2)); !ok {
 		t.Errorf("rank 0 not ready with the shadow ready: %s", msg)
 	}
+
+	// The executor shows a shadow it has not made yet as not ready; one ready
+	// without an IP gives Services no endpoint, so neither is Ready.
+	for _, sh := range []v1alpha1.ShadowReference{{}, {Deployment: "shadow-x", Ready: true}} {
+		q.Status.Shadow = &sh
+		st := podStatus(testPod("train-0", "0"), testWorkload(), q, 0, testHostIP, t2)
+		if ok, msg := readyOf(st); ok || !strings.Contains(msg, "shadow") || st.PodIP != "" {
+			t.Errorf("shadow %+v: rank 0 ready %v (%s), IP %q", sh, ok, msg, st.PodIP)
+		}
+	}
 }
 
 // A pod shown running goes back to pending when its attempt is given up and
@@ -402,6 +420,31 @@ func TestPodStatusInitFromSite(t *testing.T) {
 	st = podStatus(pod, testWorkload(), runningRequest(), 0, testHostIP, t2)
 	if side := st.InitContainerStatuses[1]; side.State.Running == nil || !side.Ready {
 		t.Errorf("sidecar %+v ready %v, want running and ready", side.State, side.Ready)
+	}
+}
+
+// A container the plugin reports terminated without a reason gets a kubelet's,
+// so that kubectl shows Completed or Error, not ExitCode:0.
+func TestPodStatusTerminatedReasons(t *testing.T) {
+	q := testRequest(cond(v1alpha1.OffloadRequestFinished, v1alpha1.OffloadRequestSucceeded))
+	q.Status.Ranks = []v1alpha1.RankStatus{{Rank: 0, PodUID: "m0", State: v1alpha1.RankCompleted,
+		InitContainers: []corev1.ContainerStatus{exited("fetch", 0)},
+		Containers:     []corev1.ContainerStatus{exited("main", 0), exited("metrics", 3)}}}
+	st := podStatus(testPod("train-0", "0"), testWorkload(), q, 0, testHostIP, t2)
+	for _, c := range []struct {
+		cs   corev1.ContainerStatus
+		want string
+	}{{st.InitContainerStatuses[0], "Completed"}, {st.ContainerStatuses[0], "Completed"}, {st.ContainerStatuses[1], "Error"}} {
+		if tm := c.cs.State.Terminated; tm == nil || tm.Reason != c.want {
+			t.Errorf("container %s %+v, want reason %s", c.cs.Name, c.cs.State, c.want)
+		}
+	}
+
+	// The site's own reason stays.
+	q.Status.Ranks[0].Containers[1].State.Terminated.Reason = "OOMKilled"
+	st = podStatus(testPod("train-0", "0"), testWorkload(), q, 0, testHostIP, t2)
+	if r := st.ContainerStatuses[1].State.Terminated.Reason; r != "OOMKilled" {
+		t.Errorf("reason %q, want the site's OOMKilled", r)
 	}
 }
 

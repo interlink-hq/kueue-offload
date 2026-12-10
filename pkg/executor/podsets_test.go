@@ -47,10 +47,10 @@ func TestSeveralPodSetsAreOnePodGroup(t *testing.T) {
 
 	pods := e.plugin.createdPods()
 	if len(pods) != 3 {
-		t.Fatalf("%d /create calls, want 3", len(pods))
+		t.Fatalf("%d pods, want 3", len(pods))
 	}
-	if n := len(e.plugin.podGroupCalls()); n != 0 {
-		t.Fatalf("%d /createPodGroup calls to a plugin without %s", n, CapabilityPodGroupCreate)
+	if n, m := len(e.plugin.podGroupCalls()), e.plugin.createCallCount(); n != 1 || m != 0 {
+		t.Fatalf("%d /createPodGroup and %d /create calls, want 1 and 0", n, m)
 	}
 	for i, want := range []struct{ podSet, role, command string }{
 		{"driver", GangRoleHead, "echo driver"}, {"driver", GangRoleWorker, "echo driver"}, {"worker", GangRoleWorker, "echo worker"},
@@ -176,11 +176,6 @@ func TestPodSetsResolveTheirOwnReferences(t *testing.T) {
 	}
 }
 
-// listPodGroupCreate makes e's plugin list pod-group-create next to pod-group.
-func (e *executorEnv) listPodGroupCreate() {
-	e.plugin.with(func(p *fakePlugin) { p.capabilities = []string{CapabilityPodGroup, CapabilityPodGroupCreate} })
-}
-
 // memberUIDs are the UIDs of the workload's first n members, in rank order.
 func memberUIDs(n int) []string {
 	uids := make([]string, n)
@@ -195,7 +190,6 @@ func memberUIDs(n int) []string {
 // member.
 func TestPodGroupInOneCreatePodGroup(t *testing.T) {
 	e := newExecutorEnv(t)
-	e.listPodGroupCreate()
 	q := e.submit(twoPodSetRequest(1, 2))
 	if q.Status.JobID != executorJobID || len(q.Status.Ranks) != 3 {
 		t.Fatalf("jobID %q, ranks %+v", q.Status.JobID, q.Status.Ranks)
@@ -205,7 +199,7 @@ func TestPodGroupInOneCreatePodGroup(t *testing.T) {
 			t.Errorf("rank %d: %+v", i, r)
 		}
 	}
-	if n := len(e.plugin.createdPods()); n != 0 {
+	if n := e.plugin.createCallCount(); n != 0 {
 		t.Fatalf("%d /create calls besides /createPodGroup", n)
 	}
 	calls := e.plugin.podGroupCalls()
@@ -245,41 +239,6 @@ func TestPodGroupInOneCreatePodGroup(t *testing.T) {
 	}
 }
 
-// The plugin's ping answer reaches the executor through any API server, so a
-// plugin that lists pod-group-create can sit behind one without /createPodGroup.
-// That one answers 404 and submits nothing: the members go to /create one by one,
-// as for a plugin without the capability.
-func TestPodGroupWithoutCreatePodGroupRoute(t *testing.T) {
-	e := newExecutorEnv(t)
-	if hasCreatePodGroup(t, e.d.InterLink.URL) {
-		t.Skip("the interLink API server has /createPodGroup")
-	}
-	e.d.InterLink.HTTP = &http.Client{}
-	e.listPodGroupCreate()
-	q := e.submit(twoPodSetRequest(1, 2))
-	if q.Status.JobID != executorJobID || len(q.Status.Ranks) != 3 {
-		t.Fatalf("jobID %q, ranks %+v", q.Status.JobID, q.Status.Ranks)
-	}
-	for i, r := range q.Status.Ranks {
-		if r.PodUID != memberUID(executorWorkload, i) || r.JobID != "" || r.State != v1alpha1.RankQueued {
-			t.Errorf("rank %d: %+v", i, r)
-		}
-	}
-	if n := len(e.plugin.podGroupCalls()); n != 0 {
-		t.Fatalf("%d /createPodGroup calls reached the plugin", n)
-	}
-	var uids []string
-	for _, pod := range e.plugin.createdPods() {
-		uids = append(uids, string(pod.UID))
-	}
-	if !slices.Equal(uids, memberUIDs(3)) {
-		t.Fatalf("/create for %v, want every member in rank order", uids)
-	}
-	if got := e.plugin.deletedUIDs(); len(got) != 0 {
-		t.Fatalf("deleted %v after the 404", got)
-	}
-}
-
 // A refused /createPodGroup deletes every member, as a refused /create does: a 503
 // leaves the request waiting and submits it again at the next poll, a 400 refuses
 // it.
@@ -297,7 +256,6 @@ func TestCreatePodGroupRefusals(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newExecutorEnv(t)
-			e.listPodGroupCreate()
 			e.plugin.with(func(p *fakePlugin) { p.groupCodes, p.groupText = []int{tt.code}, tt.text })
 			q := e.take(twoPodSetRequest(1, 2))
 			if tt.permanent {
@@ -308,7 +266,7 @@ func TestCreatePodGroupRefusals(t *testing.T) {
 			if got := e.plugin.deletedUIDs(); !slices.Equal(got, memberUIDs(3)) {
 				t.Fatalf("deleted %v, want every member", got)
 			}
-			if n := len(e.plugin.createdPods()); n != 0 {
+			if n := e.plugin.createCallCount(); n != 0 {
 				t.Fatalf("%d /create calls besides /createPodGroup", n)
 			}
 			if tt.permanent {
@@ -348,7 +306,6 @@ func TestCreatePodGroupMalformedAnswer(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newExecutorEnv(t)
-			e.listPodGroupCreate()
 			e.plugin.with(func(p *fakePlugin) { p.groupAnswer = tt.answer })
 			waitingWith(t, e.take(twoPodSetRequest(1, 2)), "the answer to /createPodGroup "+tt.want, true)
 			if got := e.plugin.deletedUIDs(); !slices.Equal(got, memberUIDs(3)) {
@@ -372,7 +329,6 @@ func TestCreatePodGroupOnlyForPodGroups(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newExecutorEnv(t)
-			e.listPodGroupCreate()
 			q := e.submit(tt.req)
 			if q.Status.JobID != tt.jobID || len(e.plugin.createdPods()) != len(q.Status.Ranks) || len(e.plugin.podGroupCalls()) != 0 {
 				t.Fatalf("jobID %q, %d /create and %d /createPodGroup calls for %d ranks",

@@ -11,21 +11,10 @@ import (
 	"github.com/matbun/kueue-offload/pkg/executorapi"
 )
 
-// CapabilityPodGroup is listed in a plugin's ping answer when it runs the pods of
-// one Kueue pod group, created one by one, as one allocation: same
-// kueue.x-k8s.io/pod-group-name label, kueue.x-k8s.io/pod-group-total-count
-// annotation, rank from the completion index (backends.md 3.2).
-const CapabilityPodGroup = "pod-group"
-
 // CapabilityPodGroupCreate is listed in a plugin's ping answer when it takes the
 // pods of one pod group in a single /createPodGroup call, in rank order, and
-// submits them as one job without buffering them (backends.md 3.3).
+// submits them as one job (backends.md 3.2).
 const CapabilityPodGroupCreate = "pod-group-create"
-
-// CapabilityEstimate is listed in a plugin's ping answer when it answers
-// /estimate: when the site would start a job of a given shape if it were
-// submitted now.
-const CapabilityEstimate = "estimate"
 
 // capabilitiesInterval is how often the executor reads the plugin's capabilities
 // again.
@@ -104,7 +93,7 @@ func (d *Executor) pluginCapabilities(ctx context.Context) ([]string, *refusal) 
 }
 
 // checkShape refuses a pod group the plugin cannot run as one allocation
-// (backends.md 3.6): its ranks would start as separate jobs, possibly hours
+// (backends.md 3.5): its ranks would start as separate jobs, possibly hours
 // apart, each holding its allocation while it waits for the others. A single pod
 // that names no site launcher and independent pods run on any plugin.
 func (d *Executor) checkShape(ctx context.Context, req jobRequest) *refusal {
@@ -115,35 +104,13 @@ func (d *Executor) checkShape(ctx context.Context, req jobRequest) *refusal {
 	if aerr != nil {
 		return aerr
 	}
-	if slices.Contains(caps, CapabilityPodGroup) {
+	if slices.Contains(caps, CapabilityPodGroupCreate) {
 		return nil
 	}
 	if workloadMembers(req) == 1 {
 		return permanentError("the workload names site launcher %q, which runs only a pod group, but the site's plugin does not list capability %q",
-			headLauncher(req), CapabilityPodGroup)
+			headLauncher(req), CapabilityPodGroupCreate)
 	}
 	return permanentError("the workload's %d pods run as one allocation, but the site's plugin does not list capability %q; "+
-		"annotate the owner with %s: \"true\" to run one job per pod", workloadMembers(req), CapabilityPodGroup, executorapi.IndependentPodsAnnotation)
-}
-
-// createsPodGroup reports whether submit sends the members of req in one
-// /createPodGroup call: a pod group, on a plugin that lists pod-group-create. Any
-// other workload goes member by member to /create.
-func (d *Executor) createsPodGroup(ctx context.Context, req jobRequest) (bool, *refusal) {
-	if !podGroup(req) {
-		return false, nil
-	}
-	caps, aerr := d.pluginCapabilities(ctx)
-	if aerr != nil {
-		return false, aerr
-	}
-	return slices.Contains(caps, CapabilityPodGroupCreate), nil
-}
-
-// estimates reports whether the plugin answers /estimate: not when its
-// capabilities cannot be read, an API server that cannot be reached, which the
-// create that follows reports.
-func (d *Executor) estimates(ctx context.Context) bool {
-	caps, aerr := d.pluginCapabilities(ctx)
-	return aerr == nil && slices.Contains(caps, CapabilityEstimate)
+		"annotate the owner with %s: \"true\" to run one job per pod", workloadMembers(req), CapabilityPodGroupCreate, executorapi.IndependentPodsAnnotation)
 }

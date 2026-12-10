@@ -128,7 +128,7 @@ func newExecutorEnv(t *testing.T, objects ...runtime.Object) *executorEnv {
 	c := ctrlfake.NewClientBuilder().WithScheme(testScheme(t)).
 		WithStatusSubresource(&kueue.Workload{}, &v1alpha1.OffloadRequest{}).Build()
 	shadow := &recordingShadow{}
-	d := New(testConfig(api), &InterLink{URL: api, HTTP: apiClient(t, api, plugin.srv.URL)}, kube, c, c, shadow)
+	d := New(testConfig(api), &InterLink{URL: api, HTTP: &http.Client{}}, kube, c, c, shadow)
 	mux := http.NewServeMux()
 	d.RegisterRoutes(mux)
 	return &executorEnv{t: t, d: d, kube: kube, c: c, shadow: shadow, mux: mux, plugin: plugin}
@@ -774,11 +774,11 @@ func TestInPlaceAttemptIsTaken(t *testing.T) {
 	}
 }
 
-// The plugin's answer to /create reaches the request as backends.md 3.4 says: a
+// The plugin's answer to /create reaches the request as backends.md 3.3 says: a
 // 503 is waited for holding the quota, 400, 403 and 422 refuse, anything else
 // goes without a heartbeat, which the offload controller gives up on after
-// executorLostTimeout. The members created so far are deleted, and the next
-// reconcile submits again.
+// executorLostTimeout. The member is deleted, and the next reconcile submits
+// again.
 func TestCreateRefusals(t *testing.T) {
 	const text = `sbatch: error: Batch job submission failed: Invalid account <proj99> & "x"`
 	tests := []struct {
@@ -788,18 +788,18 @@ func TestCreateRefusals(t *testing.T) {
 		unreachable bool
 		want        string
 	}{
-		{"submit limit", []int{http.StatusOK, http.StatusServiceUnavailable}, false, false, "the site takes no job now: " + text},
-		{"refused", []int{http.StatusOK, http.StatusBadRequest}, true, false, text},
+		{"submit limit", []int{http.StatusServiceUnavailable}, false, false, "the site takes no job now: " + text},
+		{"refused", []int{http.StatusBadRequest}, true, false, text},
 		{"forbidden", []int{http.StatusForbidden}, true, false, text},
 		{"unprocessable", []int{http.StatusUnprocessableEntity}, true, false, text},
-		{"plugin error", []int{http.StatusOK, http.StatusInternalServerError}, false, true, "answered 500: " + text},
+		{"plugin error", []int{http.StatusInternalServerError}, false, true, "answered 500: " + text},
 		{"plugin timeout", []int{http.StatusGatewayTimeout}, false, true, "answered 504"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newExecutorEnv(t)
 			e.plugin.with(func(p *fakePlugin) { p.createCodes, p.createText = tt.codes, text })
-			q := e.take(testRequest(2))
+			q := e.take(testRequest(1))
 			if tt.permanent {
 				e.refusedWith(q, tt.want)
 			} else {
@@ -831,19 +831,26 @@ func TestCreateWithoutAnswer(t *testing.T) {
 	waitingWith(t, e.poll(), "cannot be reached", false)
 }
 
-// A buffering plugin that never names the job leaves no job behind.
+// A plugin that never names the job leaves no job behind.
 func TestCreateWithoutJobID(t *testing.T) {
 	e := newExecutorEnv(t)
 	req := testRequest(1)
 	req.Spec.PodSets = append(req.Spec.PodSets, v1alpha1.PodSet{Name: "worker", Flavors: testFlavors(), Count: 1, Annotations: req.Spec.PodSets[0].Annotations, Template: req.Spec.PodSets[0].Template})
-	e.plugin.with(func(p *fakePlugin) { p.holdGroups = true })
+	e.plugin.with(func(p *fakePlugin) {
+		p.groupAnswer = func(out []commonIL.CreateStruct) []commonIL.CreateStruct {
+			for i := range out {
+				out[i].PodJID = ""
+			}
+			return out
+		}
+	})
 	waitingWith(t, e.take(req), "no job ID", true)
 	if n := len(e.plugin.deletedUIDs()); n != 2 {
 		t.Fatalf("%d members deleted, want 2", n)
 	}
 }
 
-// Job states from /status alone (backends.md 3.5), as the request's conditions.
+// Job states from /status alone (backends.md 3.4), as the request's conditions.
 func TestJobStates(t *testing.T) {
 	start := time.Now().Add(-time.Hour)
 	end := time.Now().Add(-time.Minute)

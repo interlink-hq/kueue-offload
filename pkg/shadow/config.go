@@ -35,7 +35,7 @@ const (
 
 const (
 	// DefaultImage is the image of the shadow's ssh containers.
-	DefaultImage = "ghcr.io/interlink-hq/interlink/ssh-tunnel:0.6.3-pre2"
+	DefaultImage = "ghcr.io/interlink-hq/interlink/ssh-tunnel:0.6.4-pre2"
 	// DefaultPort is the login node's SSH port.
 	DefaultPort = 22
 	// DefaultKeySecretKey is the key of a kubernetes.io/ssh-auth Secret.

@@ -68,11 +68,10 @@ func TestLauncherMakesPodGroupOfOne(t *testing.T) {
 // /createPodGroup call.
 func TestPodGroupOfOneInOneCreatePodGroup(t *testing.T) {
 	e := newExecutorEnv(t)
-	e.listPodGroupCreate()
 	q := e.submit(withLauncher("torchrun"))
 	calls := e.plugin.podGroupCalls()
-	if q.Status.JobID != executorJobID || len(e.plugin.createdPods()) != 0 || len(calls) != 1 || len(calls[0].Pods) != 1 || calls[0].GroupUID != executorWorkload {
-		t.Fatalf("job %q, %d /create and %d /createPodGroup calls", q.Status.JobID, len(e.plugin.createdPods()), len(calls))
+	if q.Status.JobID != executorJobID || e.plugin.createCallCount() != 0 || len(calls) != 1 || len(calls[0].Pods) != 1 || calls[0].GroupUID != executorWorkload {
+		t.Fatalf("job %q, %d /create and %d /createPodGroup calls", q.Status.JobID, e.plugin.createCallCount(), len(calls))
 	}
 }
 
@@ -83,7 +82,7 @@ func TestLauncherNeedsPodGroupCapability(t *testing.T) {
 	e.plugin.with(func(p *fakePlugin) { p.capabilities = nil })
 	q := e.take(withLauncher("torchrun"))
 	e.refusedWith(q, `site launcher "torchrun"`)
-	e.refusedWith(q, `capability "pod-group"`)
+	e.refusedWith(q, `capability "pod-group-create"`)
 	if n := len(e.plugin.createdPods()); n != 0 {
 		t.Fatalf("%d /create calls for a refused workload", n)
 	}

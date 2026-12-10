@@ -63,9 +63,7 @@ func (s *Server) Start(ctx context.Context) error {
 			MinVersion:     tls.VersionTLS12,
 			GetCertificate: s.Cert.GetCertificate,
 		},
-		// HTTP/1.1 only: exec, attach and port-forward upgrade the connection.
-		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){},
-		BaseContext:  func(net.Listener) context.Context { return ctx },
+		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServeTLS("", "") }()
@@ -86,7 +84,6 @@ func (s *Server) Start(ctx context.Context) error {
 func (s *Server) handler(authn authenticator.Request, authz authorizer.Authorizer) http.Handler {
 	pods := vkapi.PodHandler(vkapi.PodHandlerConfig{
 		GetContainerLogs:   s.Provider.GetContainerLogs,
-		RunInContainer:     s.Provider.RunInContainer,
 		GetStatsSummary:    s.Provider.GetStatsSummary,
 		GetMetricsResource: s.Provider.GetMetricsResource,
 	}, false)

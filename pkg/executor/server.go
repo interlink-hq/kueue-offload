@@ -1,11 +1,10 @@
 // Package executor is the kueue-offload executor. It runs the OffloadRequests
 // that the offload controller, an admission check controller, creates in its
 // namespace for the Kueue Workloads to run at its site: it turns a request's
-// PodSets into member pods and sends each to an interLink API server's /create,
-// as a virtual kubelet sends a pod, so the plugin behind it runs them (one pod:
-// one job; several: one job of a pod group, or one job each for independent
-// pods). A plugin that lists pod-group-create gets a pod group's members in one
-// /createPodGroup instead. On every poll it maps the members' /status to the
+// PodSets into member pods and sends them to an interLink API server, so the
+// plugin behind it runs them: a single pod or independent pods each to /create,
+// as a virtual kubelet sends a pod, one job each; the members of a pod group in
+// one /createPodGroup, one job. On every poll it maps the members' /status to the
 // request's status, and once the request is deleted it deletes the members and
 // removes what it made for them. What it keeps about a request lives in the
 // request's status.
@@ -130,7 +129,6 @@ func New(cfg Config, il *InterLink, kube kubernetes.Interface, c client.Client, 
 // mux.
 func (d *Executor) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+executorapi.GetLogsPath, d.GetLogsHandler)
-	mux.HandleFunc(executorapi.ExecPath, d.ExecHandler)
 	mux.HandleFunc("GET /healthz", d.HealthzHandler)
 }
 
@@ -365,19 +363,13 @@ func (d *Executor) submitRequest(q *v1alpha1.OffloadRequest) jobRequest {
 
 // submit runs the workload of q, staging it in first, and records the job in
 // q's status: its ID and every rank, a rank without a podUID waiting for the
-// site to take it. On a plugin that answers estimates, the first call of an
-// attempt records the site's start estimate instead and submits nothing
-// (estimate). The caller writes the status.
+// site to take it. The caller writes the status.
 func (d *Executor) submit(ctx context.Context, q *v1alpha1.OffloadRequest) *refusal {
 	// A caller that gives up does not stop a submit halfway.
 	ctx = context.WithoutCancel(ctx)
 	req := d.submitRequest(q)
 
 	if aerr := d.checkShape(ctx, req); aerr != nil {
-		return aerr
-	}
-	groupCall, aerr := d.createsPodGroup(ctx, req)
-	if aerr != nil {
 		return aerr
 	}
 	reverse, aerr := d.reverseTunnel(req)
@@ -389,9 +381,6 @@ func (d *Executor) submit(ctx context.Context, q *v1alpha1.OffloadRequest) *refu
 		if refs[p], aerr = d.fetchRefs(ctx, req.Namespace, ps); aerr != nil {
 			return aerr
 		}
-	}
-	if d.estimate(ctx, q, req) {
-		return nil
 	}
 	if aerr := d.stageIn(ctx, q, req); aerr != nil {
 		return aerr
@@ -414,62 +403,44 @@ func (d *Executor) submit(ctx context.Context, q *v1alpha1.OffloadRequest) *refu
 		creates = append(creates, create)
 	}
 
-	// The members go in rank order. A plugin that runs a pod group as one job
-	// answers the members before the last with no job ID, or takes them all in
-	// one /createPodGroup; independent members each get their own job.
-	group := podGroup(req)
+	// A pod group goes in one /createPodGroup, in rank order, as one job;
+	// independent members each get their own job.
 	ranks := make([]v1alpha1.RankStatus, count)
-	var jobIDs []string
-	pending, pendingMessage := 0, ""
-	if groupCall {
-		jobID, aerr := d.createPodGroup(ctx, req, members, creates)
-		if aerr != nil {
-			return aerr
-		}
-		groupCall = jobID != ""
-		if groupCall {
-			jobIDs = append(jobIDs, jobID)
-		}
-	}
-	for i, create := range creates {
+	for i := range ranks {
 		ranks[i] = v1alpha1.RankStatus{Rank: int32(i), State: v1alpha1.RankQueued}
-		if groupCall {
-			ranks[i].PodUID = string(members[i].UID)
-			continue
-		}
-		if pending > 0 {
-			continue
-		}
-		res, err := d.InterLink.Create(ctx, req.WorkloadUID, create)
-		if err != nil {
-			aerr := createRefusal(err)
-			if !group && i > 0 && !aerr.permanent && !aerr.unreachable {
-				// The independent members the site took stay: the others wait for it,
-				// so that a per-user job limit does not cancel the ranks it let in.
-				pending, pendingMessage = count-i, aerr.msg
-				continue
-			}
-			d.deleteMembersQuietly(ctx, req.WorkloadUID, members[:i+1])
+	}
+	var jobID string
+	pending, pendingMessage := 0, ""
+	if podGroup(req) {
+		if jobID, aerr = d.createPodGroup(ctx, req, members, creates); aerr != nil {
 			return aerr
 		}
-		ranks[i].PodUID = string(members[i].UID)
-		if res.PodJID != "" {
-			jobIDs = append(jobIDs, res.PodJID)
-			if !group {
-				ranks[i].JobID = res.PodJID
-			}
+		for i := range ranks {
+			ranks[i].PodUID = string(members[i].UID)
 		}
-	}
-	jobID := ""
-	switch {
-	case group && len(jobIDs) > 0:
-		jobID = jobIDs[len(jobIDs)-1]
-	case !group && len(jobIDs) == count-pending:
+	} else {
+		var jobIDs []string
+		for i, create := range creates {
+			res, err := d.InterLink.Create(ctx, req.WorkloadUID, create)
+			if err != nil {
+				aerr := createRefusal(err)
+				if i > 0 && !aerr.permanent && !aerr.unreachable {
+					// The members the site took stay: the others wait for it, so
+					// that a per-user job limit does not cancel the ranks it let in.
+					pending, pendingMessage = count-i, aerr.msg
+					break
+				}
+				d.deleteMembersQuietly(ctx, req.WorkloadUID, members[:i+1])
+				return aerr
+			}
+			if res.PodJID == "" {
+				d.deleteMembersQuietly(ctx, req.WorkloadUID, members[:i+1])
+				return transientError("the job of workload %s was not submitted: the plugin gave rank %d no job ID", req.WorkloadUID, i)
+			}
+			ranks[i].PodUID, ranks[i].JobID = string(members[i].UID), res.PodJID
+			jobIDs = append(jobIDs, res.PodJID)
+		}
 		jobID = jobIDList(jobIDs)
-	}
-	if jobID == "" {
-		d.deleteMembersQuietly(ctx, req.WorkloadUID, members)
-		return transientError("the job of workload %s was not submitted: the plugin gave no job ID", req.WorkloadUID)
 	}
 
 	st := &q.Status
@@ -482,97 +453,6 @@ func (d *Executor) submit(ctx context.Context, q *v1alpha1.OffloadRequest) *refu
 	setCondition(q, v1alpha1.OffloadRequestAdmitted, metav1.ConditionFalse, reasonQueued, "")
 	log.L.Infof("executor: request %s/%s submitted as job %s (%d member(s), %d waiting for the site)", q.Namespace, q.Name, jobID, count, pending)
 	return nil
-}
-
-// submitLimitPattern finds, in a site's refusal to estimate a job, a limit on
-// the jobs a user or account may have submitted at once, in Slurm's names
-// (QOSMaxSubmitJobPerUserLimit, AssocMaxSubmitJobLimit): the site takes the job
-// once one of those ended.
-var submitLimitPattern = regexp.MustCompile(`(QOS|Assoc)MaxSubmitJob[A-Za-z]*|MaxSubmitJobs?Limit`)
-
-// estimate asks the site when it would start the job of req, on a plugin that
-// lists capability estimate, until it answers or something of the attempt is
-// created: its stage-in started or its job submitted. It records the answer in
-// q's status: the start time, or that the site gives none while a submit limit
-// holds. It then reports true, and the submit waits for the next poll: in
-// between, the offload controller gives the attempt up when the start is
-// further away than its OffloadConfig's maxStartDelay. Any other failure to
-// answer, an API server without /estimate included, is logged, and the job goes
-// without an estimate.
-func (d *Executor) estimate(ctx context.Context, q *v1alpha1.OffloadRequest, req jobRequest) bool {
-	staging := meta.FindStatusCondition(q.Status.Conditions, v1alpha1.OffloadRequestStagingIn) != nil
-	if q.Status.Estimate != nil || staging || !d.estimates(ctx) {
-		return false
-	}
-	shape := estimateShape(req, d.Config.Sites[req.Site].Resources, q.Spec.MaximumExecutionTimeSeconds)
-	e := &v1alpha1.StartEstimate{ProbeTime: metav1.Now().Rfc3339Copy(), Nodes: int32(shape.Nodes)}
-	answer, err := d.InterLink.Estimate(ctx, req.WorkloadUID, shape)
-	var pe *PluginError
-	switch {
-	case err == nil && !answer.Start.IsZero():
-		start := metav1.NewTime(answer.Start).Rfc3339Copy()
-		e.StartTime = &start
-		log.L.Infof("executor: request %s/%s: the site expects to start %d node(s) at %s", q.Namespace, q.Name, shape.Nodes, start.UTC().Format(time.RFC3339))
-	case errors.As(err, &pe) && submitLimitPattern.MatchString(pe.Message):
-		e.Reason, e.Message = submitLimitPattern.FindString(pe.Message), pe.Message
-		log.L.Infof("executor: request %s/%s: the site gives no start time (%s)", q.Namespace, q.Name, e.Reason)
-	default:
-		if err == nil {
-			err = errors.New("the answer has no start time")
-		}
-		log.L.Warningf("executor: request %s/%s goes without a start estimate: %v", q.Namespace, q.Name, err)
-		return false
-	}
-	q.Status.Estimate = e
-	q.Status.Reason, q.Status.Message = "", ""
-	return true
-}
-
-// timeFlag finds sbatch's own time option in scheduler flags.
-var timeFlag = regexp.MustCompile(`(^|\s)(--time[= ]|-t ?[0-9])`)
-
-// estimateShape is the job of req as /estimate takes it: one node per member of
-// a pod group, else the one node of its first job; the most GPUs and CPUs a
-// PodSet's member asks for; the head member's scheduler flags, its flavor's
-// included; and, when those flags carry no --time of their own (the one the job
-// gets), the wall time in whole minutes.
-func estimateShape(req jobRequest, res *SiteResources, wallSeconds *int32) EstimateRequest {
-	shape := EstimateRequest{Nodes: 1}
-	if podGroup(req) {
-		shape.Nodes = workloadMembers(req)
-	}
-	for _, ps := range req.PodSets {
-		shape.GPUsPerNode = max(shape.GPUsPerNode, int(siteGPUs(ps.Template.Spec, res)))
-		if cpu, set := templateCPU(ps.Template.Spec); set {
-			shape.CPUsPerNode = max(shape.CPUsPerNode, int(cpu.Value()))
-		}
-	}
-	shape.Flags = buildMember(req, 0).Annotations[SlurmFlagsAnnotation]
-	if wallSeconds != nil && *wallSeconds > 0 && !timeFlag.MatchString(shape.Flags) {
-		minutes := (*wallSeconds + 59) / 60
-		shape.Time = fmt.Sprintf("%02d:%02d:00", minutes/60, minutes%60)
-	}
-	return shape
-}
-
-// siteGPUs is the GPUs a template asks for: under the site's GPUResource or its
-// aliases with Resources, else under any <vendor>/gpu resource, as the Slurm
-// plugin counts nvidia.com/gpu and amd.com/gpu.
-func siteGPUs(spec v1.PodSpec, res *SiteResources) int64 {
-	if res != nil {
-		return templateGPUs(spec, res)
-	}
-	var n int64
-	for _, c := range spec.Containers {
-		r := c.Resources.DeepCopy()
-		requestsAsLimits(r)
-		for name, q := range r.Limits {
-			if strings.HasSuffix(string(name), "/gpu") {
-				n += q.Value()
-			}
-		}
-	}
-	return n
 }
 
 // memberCreate builds rank i of the workload and its /create request.
@@ -595,16 +475,9 @@ func (d *Executor) memberCreate(req jobRequest, refs []podRefs, reverse *shadow.
 // createPodGroup sends the members of a pod group in one /createPodGroup call,
 // in rank order, and returns the group's job ID. A failed call deletes the
 // members, as a failed /create does, and so does an answer that is not one
-// entry per member, in rank order, all with the same job ID. It returns no job
-// ID and no refusal when the call answers 404: the plugin lists
-// pod-group-create, but the API server in front of it has no such route and
-// submitted nothing, so the members go to /create one by one.
+// entry per member, in rank order, all with the same job ID.
 func (d *Executor) createPodGroup(ctx context.Context, req jobRequest, members []*v1.Pod, creates []commonIL.PodCreateRequests) (string, *refusal) {
-	res, err := d.InterLink.CreatePodGroup(ctx, req.WorkloadUID, PodGroupCreateRequests{GroupUID: req.WorkloadUID, Pods: creates})
-	if pluginCode(err) == http.StatusNotFound {
-		log.L.Warning("executor: workload ", req.WorkloadUID, ": the interLink API server has no /createPodGroup, the members go to /create")
-		return "", nil
-	}
+	res, err := d.InterLink.CreatePodGroup(ctx, req.WorkloadUID, commonIL.PodGroupCreateRequests{GroupUID: req.WorkloadUID, Pods: creates})
 	if err != nil {
 		d.deleteMembersQuietly(ctx, req.WorkloadUID, members)
 		return "", createRefusal(err)
@@ -730,7 +603,7 @@ func createRefusal(err error) *refusal {
 }
 
 // deleteMembers sends /delete for every member: the plugin cancels the job unless
-// it ended, drops members it buffers for a pod group, and removes their files.
+// it ended, and removes their files.
 func (d *Executor) deleteMembers(ctx context.Context, session string, members []*v1.Pod) error {
 	var errs []error
 	for _, m := range members {
@@ -812,7 +685,7 @@ type jobState struct {
 func (d *Executor) observe(ctx context.Context, q *v1alpha1.OffloadRequest, req jobRequest, pendingMessage, refused string) (jobState, *refusal) {
 	members := memberPods(req)
 	phase := v1.PodPending
-	if started(q) {
+	if jobRan(q) {
 		phase = v1.PodRunning
 	}
 	uids := make([]string, len(members))
@@ -1048,7 +921,15 @@ func (d *Executor) syncShadow(ctx context.Context, q *v1alpha1.OffloadRequest, r
 		d.mu.Unlock()
 		return
 	}
-	if st.State != jobRunning || st.NodeName == "" {
+	if st.State != jobRunning {
+		return
+	}
+	// A running job whose shadow is not there yet shows one that is not ready,
+	// so that rank 0's pod is not Ready before the shadow serves it.
+	if q.Status.Shadow == nil {
+		q.Status.Shadow = &v1alpha1.ShadowReference{}
+	}
+	if st.NodeName == "" {
 		return
 	}
 	reverse, aerr := d.reverseTunnel(req)
@@ -1056,6 +937,7 @@ func (d *Executor) syncShadow(ctx context.Context, q *v1alpha1.OffloadRequest, r
 		log.L.Warning("executor: shadow of workload ", req.WorkloadUID, " without its reverse tunnel: ", aerr.msg)
 	}
 	if reverse == nil && !shadow.ForwardsPorts(ps.Template) {
+		q.Status.Shadow = nil
 		return
 	}
 	spec := ShadowSpec{

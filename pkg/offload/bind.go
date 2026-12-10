@@ -199,7 +199,7 @@ func podSetRanks(ctx context.Context, pods []*corev1.Pod, offset, count int32) [
 		free []*corev1.Pod
 	)
 	for _, p := range pods {
-		rank, ranked, err := rankOf(p)
+		rank, ranked, err := v1alpha1.PodRank(p)
 		if err != nil {
 			log.FromContext(ctx).Info("not binding a pod whose rank does not parse", "pod", p.Name, "error", err.Error())
 			continue
@@ -243,19 +243,6 @@ func podSetRanks(ctx context.Context, pods []*corev1.Pod, offset, count int32) [
 		out = append(out, rankedPod{pod: p, rank: offset + next})
 	}
 	return out
-}
-
-// rankOf reads the pod's v1alpha1.RankAnnotation.
-func rankOf(p *corev1.Pod) (int32, bool, error) {
-	v, ok := p.Annotations[v1alpha1.RankAnnotation]
-	if !ok {
-		return 0, false, nil
-	}
-	n, err := strconv.ParseInt(v, 10, 32)
-	if err != nil || n < 0 {
-		return 0, false, errors.New(v1alpha1.RankAnnotation + " " + strconv.Quote(v) + " is not a rank")
-	}
-	return int32(n), true, nil
 }
 
 // podIndex is the pod's index within its PodSet of count members that the

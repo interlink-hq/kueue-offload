@@ -33,10 +33,6 @@ type Config struct {
 type InterLinkConfig struct {
 	// URL is the API server's address, e.g. http://localhost:3000.
 	URL string `yaml:"URL"`
-	// PluginURL is the plugin's own address, e.g. http://127.0.0.1:4000, for
-	// what the API server does not carry: kubectl exec, through the plugin's
-	// /exec. Empty: exec is refused.
-	PluginURL string `yaml:"PluginURL"`
 }
 
 // ExecutorConfig is the executor's own behaviour.
@@ -45,8 +41,9 @@ type ExecutorConfig struct {
 	// Empty: the namespace of its ServiceAccount.
 	Namespace string `yaml:"Namespace"`
 	// PollInterval is how often the executor reads the state of each job and
-	// writes it, with its heartbeat, to the job's OffloadRequest. It must not be
-	// longer than the OffloadConfig's pollInterval. Empty: 15s.
+	// writes it, with its heartbeat, to the job's OffloadRequest; with the poll's
+	// site calls it must stay well under the OffloadConfig's executorLostTimeout.
+	// Empty: 15s.
 	PollInterval string `yaml:"PollInterval"`
 	// KubernetesAPI is where a job that carries a ServiceAccount token reaches the API
 	// server, through its reverse tunnel: the address the kubelet would have put in
@@ -255,13 +252,6 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("InterLink.URL %q is not an http(s) URL", c.InterLink.URL)
 	}
 	c.InterLink.URL = strings.TrimRight(c.InterLink.URL, "/")
-	if c.InterLink.PluginURL != "" {
-		u, err := url.Parse(c.InterLink.PluginURL)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return fmt.Errorf("InterLink.PluginURL %q is not an http(s) URL", c.InterLink.PluginURL)
-		}
-		c.InterLink.PluginURL = strings.TrimRight(c.InterLink.PluginURL, "/")
-	}
 
 	if len(c.Sites) != 1 {
 		return fmt.Errorf("Sites needs exactly one entry, found %d: run one executor per site", len(c.Sites))

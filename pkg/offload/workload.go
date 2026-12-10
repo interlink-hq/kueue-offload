@@ -26,20 +26,13 @@ import (
 
 // Event reasons on the Workload.
 const (
-	EventSubmitted           = "Submitted"
-	EventRunning             = "Running"
-	EventCompleted           = "Completed"
-	EventFailed              = "Failed"
-	EventRetry               = "Retry"
-	EventDeferred            = "Deferred"
-	EventReactivated         = "Reactivated"
-	EventRejected            = "Rejected"
-	EventExecutorUnreachable = "ExecutorUnreachable"
+	EventSubmitted = "Submitted"
+	EventRunning   = "Running"
+	EventCompleted = "Completed"
+	EventFailed    = "Failed"
+	EventRetry     = "Retry"
+	EventRejected  = "Rejected"
 )
-
-// DeferredUntilAnnotation on a Workload the start estimate deferred holds when
-// the offload controller sets spec.active again, in RFC 3339.
-const DeferredUntilAnnotation = "offload.interlink.eu/deferred-until"
 
 // NextAttemptAnnotation on a Workload of Kueue's pod integration whose attempt
 // was given up after its admission holds when the offload controller makes the
@@ -96,12 +89,8 @@ func (r *WorkloadReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	if kueueworkload.IsFinished(wl) {
 		return ctrl.Result{}, r.cancelUnended(ctx, own)
 	}
-	wait, err := r.reactivate(ctx, wl)
-	if err != nil {
-		return ctrl.Result{}, err
-	}
 	if !kueueworkload.HasQuotaReservation(wl) || kueueworkload.IsEvicted(wl) || !kueueworkload.IsActive(wl) {
-		return ctrl.Result{RequeueAfter: wait}, r.deleteLive(ctx, own)
+		return ctrl.Result{}, r.deleteLive(ctx, own)
 	}
 
 	checks, err := admissioncheck.FilterForController(ctx, r.Client, wl.Status.AdmissionChecks, ControllerName)
@@ -140,7 +129,6 @@ func (r *WorkloadReconciler) reconcileCheck(ctx context.Context, wl *kueue.Workl
 		return ctrl.Result{}, err
 	}
 	s := resolveSite(sc)
-	delay := maxStartDelay(sc)
 
 	owner, unsupported := ownerOf(wl)
 	if owner == nil {
@@ -151,27 +139,18 @@ func (r *WorkloadReconciler) reconcileCheck(ctx context.Context, wl *kueue.Workl
 		return ctrl.Result{}, r.fail(ctx, s, wl, name, owner, msg)
 	}
 	if q := newestLive(reqs); q != nil {
-		return r.sync(ctx, s, delay, wl, st, owner, q)
+		return r.sync(ctx, s, wl, st, owner, q)
 	}
 	if st.State == kueue.CheckStateReady {
-		return r.nextInPlace(ctx, s, delay, wl, st, owner, reqs)
+		return r.nextInPlace(ctx, s, wl, st, owner, reqs)
 	}
-	return r.submit(ctx, s, delay, wl, st, owner, reqs)
+	return r.submit(ctx, s, wl, st, owner, reqs)
 }
 
-// maxStartDelay is the OffloadConfig's maxStartDelay, 0 without a limit.
-func maxStartDelay(sc *v1alpha1.OffloadConfig) time.Duration {
-	if d := sc.Spec.MaxStartDelay; d != nil && d.Duration > 0 {
-		return d.Duration
-	}
-	return 0
-}
-
-// submit creates the OffloadRequest of the check's next attempt. delay is the
-// OffloadConfig's maxStartDelay, which the attempt's deferrals count by. The
-// check keeps its state: Pending before the admission, Ready for an attempt
-// made in place.
-func (r *WorkloadReconciler) submit(ctx context.Context, s site, delay time.Duration, wl *kueue.Workload, st *kueue.AdmissionCheckState, owner *workloadOwner, reqs []v1alpha1.OffloadRequest) (ctrl.Result, error) {
+// submit creates the OffloadRequest of the check's next attempt. The check
+// keeps its state: Pending before the admission, Ready for an attempt made in
+// place.
+func (r *WorkloadReconciler) submit(ctx context.Context, s site, wl *kueue.Workload, st *kueue.AdmissionCheckState, owner *workloadOwner, reqs []v1alpha1.OffloadRequest) (ctrl.Result, error) {
 	ownerRef, ownerObj, err := readOwner(ctx, r.APIReader, wl.Namespace, owner)
 	if err != nil || ownerRef == nil {
 		return ctrl.Result{}, err
@@ -194,7 +173,6 @@ func (r *WorkloadReconciler) submit(ctx context.Context, s site, delay time.Dura
 	}
 
 	q := newRequest(wl, st.Name, nextAttempt(reqs, st), s.name, account, *ownerRef, ownerAnnotations, podSets)
-	q.Spec.Deferrals = deferrals(reqs, delay)
 	if wt != nil {
 		q.Spec.MaximumExecutionTimeSeconds = ptr.To(wt.seconds)
 	}
@@ -220,13 +198,12 @@ func (r *WorkloadReconciler) submit(ctx context.Context, s site, delay time.Dura
 
 // sync maps the executor's status of the live request to the check, as
 // MultiKueue maps a remote Workload's conditions: Pending until the job has
-// started, Ready from then on. An attempt the site's start estimate defers by
-// more than delay is given up before its job is submitted.
-func (r *WorkloadReconciler) sync(ctx context.Context, s site, delay time.Duration, wl *kueue.Workload, st *kueue.AdmissionCheckState, owner *workloadOwner, q *v1alpha1.OffloadRequest) (ctrl.Result, error) {
+// started, Ready from then on.
+func (r *WorkloadReconciler) sync(ctx context.Context, s site, wl *kueue.Workload, st *kueue.AdmissionCheckState, owner *workloadOwner, q *v1alpha1.OffloadRequest) (ctrl.Result, error) {
 	now := r.now()
 	name := st.Name
 	conds := q.Status.Conditions
-	job := jobOf(q)
+	job := q.JobName()
 
 	if c := meta.FindStatusCondition(conds, v1alpha1.OffloadRequestAccepted); c != nil && c.Status == metav1.ConditionFalse {
 		msg := c.Message
@@ -234,12 +211,6 @@ func (r *WorkloadReconciler) sync(ctx context.Context, s site, delay time.Durati
 			msg = fmt.Sprintf("the executor in namespace %s refused OffloadRequest %s", wl.Namespace, q.Name)
 		}
 		return ctrl.Result{}, r.fail(ctx, s, wl, name, owner, msg)
-	}
-	if deferred(q, delay) {
-		if st.State == kueue.CheckStateReady {
-			return ctrl.Result{RequeueAfter: s.deferInterval}, r.deferInPlace(ctx, s, wl, name, q)
-		}
-		return ctrl.Result{}, r.deferAttempt(ctx, s, wl, name, q)
 	}
 	if c := meta.FindStatusCondition(conds, v1alpha1.OffloadRequestFinished); c != nil && c.Status == metav1.ConditionTrue {
 		return ctrl.Result{}, r.finish(ctx, s, wl, st, owner, q, c)
@@ -262,15 +233,14 @@ func (r *WorkloadReconciler) sync(ctx context.Context, s site, delay time.Durati
 		return r.retry(ctx, s, wl, st, owner, q, fmt.Sprintf("%s queued for longer than %s", job, s.maxQueueTime))
 	}
 
-	msg, event, eventType := progress(q, wl.Namespace), "", corev1.EventTypeNormal
+	// A silence shorter than executorLostTimeout says nothing: an executor writes its
+	// heartbeat once per poll, after that poll's site calls, which may take minutes.
+	msg, event := progress(q, wl.Namespace), ""
 	if meta.IsStatusConditionTrue(conds, v1alpha1.OffloadRequestAdmitted) && !meta.IsStatusConditionTrue(conds, v1alpha1.OffloadRequestStagingOut) {
 		event = EventRunning
 	}
-	if silent >= 2*s.pollInterval {
-		msg, event, eventType = unanswered, EventExecutorUnreachable, corev1.EventTypeWarning
-	}
 	next := kueue.AdmissionCheckState{Name: name, State: kueue.CheckStatePending, Message: msg}
-	if st.State == kueue.CheckStateReady || started(q) {
+	if st.State == kueue.CheckStateReady || q.JobStarted() {
 		next = readyState(s, wl, name, msg)
 	}
 	wrote, err := r.writeCheck(ctx, wl, next)
@@ -278,7 +248,7 @@ func (r *WorkloadReconciler) sync(ctx context.Context, s site, delay time.Durati
 		return ctrl.Result{}, err
 	}
 	if wrote && event != "" {
-		r.Recorder.Eventf(wl, nil, eventType, event, "Sync", "%s", msg)
+		r.Recorder.Eventf(wl, nil, corev1.EventTypeNormal, event, "Sync", "%s", msg)
 	}
 	return ctrl.Result{RequeueAfter: s.pollInterval}, nil
 }
@@ -290,13 +260,13 @@ func (r *WorkloadReconciler) sync(ctx context.Context, s site, delay time.Durati
 // make a failed head again. One never admitted keeps its check Pending.
 func (r *WorkloadReconciler) finish(ctx context.Context, s site, wl *kueue.Workload, st *kueue.AdmissionCheckState, owner *workloadOwner, q *v1alpha1.OffloadRequest, c *metav1.Condition) error {
 	succeeded := c.Reason == v1alpha1.OffloadRequestSucceeded
-	msg := jobOf(q) + " completed"
+	msg := q.JobName() + " completed"
 	if !succeeded {
 		detail := c.Message
 		if detail == "" {
 			detail = q.Status.Message
 		}
-		msg = withDetail(jobOf(q)+" failed", "", detail)
+		msg = withDetail(q.JobName()+" failed", "", detail)
 	}
 	next := readyState(s, wl, st.Name, msg)
 	if owner.ray() && st.State == kueue.CheckStatePending {
@@ -327,13 +297,12 @@ func (r *WorkloadReconciler) finish(ctx context.Context, s site, wl *kueue.Workl
 // Workload, which suspends the owner and deletes its pods, and queues it
 // again. A Workload of Kueue's pod integration that Kueue admitted retries in
 // place instead (retryInPlace): its eviction would delete its pods for good.
-// Once backoffLimitCount retries were spent, the request's deferrals not
-// counted, the Workload fails (fail), as Kueue's provisioning check rejects
+// Once backoffLimitCount retries were spent, the Workload fails (fail), as Kueue's provisioning check rejects
 // it. Either way the request is deleted after the check is written, and the
 // executor's finalizer cancels the job; a request still there when the check
 // is Retry is deleted at the eviction.
 func (r *WorkloadReconciler) retry(ctx context.Context, s site, wl *kueue.Workload, st *kueue.AdmissionCheckState, owner *workloadOwner, q *v1alpha1.OffloadRequest, msg string) (ctrl.Result, error) {
-	lost := q.Spec.Attempt - 1 - q.Spec.Deferrals
+	lost := q.Spec.Attempt - 1
 	if lost >= s.backoffLimitCount {
 		if err := r.fail(ctx, s, wl, st.Name, owner, fmt.Sprintf("%s; giving up after %d retries", msg, lost)); err != nil {
 			return ctrl.Result{}, err
@@ -372,21 +341,6 @@ func (r *WorkloadReconciler) retryInPlace(ctx context.Context, s site, wl *kueue
 	return ctrl.Result{RequeueAfter: after}, r.deleteRequest(ctx, q)
 }
 
-// deferInPlace gives up an attempt made in place whose job the site would not
-// start within maxStartDelay, before it is submitted, as deferAttempt does
-// before the admission. Deactivating the Workload would delete its pods, so
-// the quota stays held and nextInPlace makes the next attempt after
-// deferInterval, which counts this one in its deferrals.
-func (r *WorkloadReconciler) deferInPlace(ctx context.Context, s site, wl *kueue.Workload, name kueue.AdmissionCheckReference, q *v1alpha1.OffloadRequest) error {
-	at := r.now().Add(s.deferInterval).UTC().Truncate(time.Second)
-	msg := deferMessage(q.Status.Estimate, "next attempt at "+at.Format(time.RFC3339)+", quota kept")
-	if err := r.waitInPlace(ctx, s, wl, name, at, msg); err != nil {
-		return err
-	}
-	r.Recorder.Eventf(wl, nil, corev1.EventTypeNormal, EventDeferred, "Defer", "%s; next attempt in %ds", msg, int64(s.deferInterval/time.Second))
-	return r.deleteRequest(ctx, q)
-}
-
 // waitInPlace sets NextAttemptAnnotation to at, then the check message, Ready.
 func (r *WorkloadReconciler) waitInPlace(ctx context.Context, s site, wl *kueue.Workload, name kueue.AdmissionCheckReference, at time.Time, msg string) error {
 	annotated := wl.DeepCopy()
@@ -404,7 +358,7 @@ func (r *WorkloadReconciler) waitInPlace(ctx context.Context, s site, wl *kueue.
 // read from the API server: the cache can show the request deleted before the
 // annotation written ahead of it. An owner with a controller retries through
 // Kueue, which evicts the Workload.
-func (r *WorkloadReconciler) nextInPlace(ctx context.Context, s site, delay time.Duration, wl *kueue.Workload, st *kueue.AdmissionCheckState, owner *workloadOwner, reqs []v1alpha1.OffloadRequest) (ctrl.Result, error) {
+func (r *WorkloadReconciler) nextInPlace(ctx context.Context, s site, wl *kueue.Workload, st *kueue.AdmissionCheckState, owner *workloadOwner, reqs []v1alpha1.OffloadRequest) (ctrl.Result, error) {
 	if owner.ref != nil {
 		return ctrl.Result{}, nil
 	}
@@ -418,67 +372,13 @@ func (r *WorkloadReconciler) nextInPlace(ctx context.Context, s site, delay time
 	if wait := at.Sub(r.now()); waited && wait > 0 {
 		return ctrl.Result{RequeueAfter: wait}, nil
 	}
-	res, err := r.submit(ctx, s, delay, wl, st, owner, reqs)
+	res, err := r.submit(ctx, s, wl, st, owner, reqs)
 	if err != nil || !waited {
 		return res, err
 	}
 	done := fresh.DeepCopy()
 	delete(done.Annotations, NextAttemptAnnotation)
 	return res, client.IgnoreNotFound(r.Client.Patch(ctx, done, client.MergeFrom(fresh)))
-}
-
-// deferAttempt gives up on an attempt whose job the site would not start
-// within maxStartDelay, before it is submitted, so that a job the site would
-// keep waiting does not hold the quota meanwhile. It deactivates the Workload
-// for the site's deferInterval, as a user stops one: Kueue evicts
-// it at once, which releases the quota, and queues it again once reactivate
-// sets spec.active back. A Retry with requeueAfterSeconds would keep the
-// quota: Kueue evicts the Workload only when requeueAt has passed. The check
-// stays Pending with the reason, which the eviction keeps. It never rejects:
-// the next attempt counts this one in its deferrals, not as a retry.
-func (r *WorkloadReconciler) deferAttempt(ctx context.Context, s site, wl *kueue.Workload, name kueue.AdmissionCheckReference, q *v1alpha1.OffloadRequest) error {
-	after := int64(s.deferInterval / time.Second)
-	until := r.now().Add(s.deferInterval).UTC().Truncate(time.Second)
-	msg := deferMessage(q.Status.Estimate, "Workload deactivated until "+until.Format(time.RFC3339)+", quota released")
-	if err := r.setCheck(ctx, wl, name, kueue.CheckStatePending, msg); err != nil {
-		return err
-	}
-	inactive := wl.DeepCopy()
-	inactive.Spec.Active = ptr.To(false)
-	metav1.SetMetaDataAnnotation(&inactive.ObjectMeta, DeferredUntilAnnotation, until.Format(time.RFC3339))
-	if err := r.Client.Patch(ctx, inactive, client.MergeFrom(wl)); err != nil {
-		return client.IgnoreNotFound(err)
-	}
-	r.Recorder.Eventf(wl, nil, corev1.EventTypeNormal, EventDeferred, "Deactivate", "%s; requeued in %ds", msg, after)
-	return r.deleteRequest(ctx, q)
-}
-
-// reactivate sets spec.active again on a Workload deferAttempt deactivated,
-// once the time in its DeferredUntilAnnotation has come, and drops the
-// annotation; Kueue then queues the Workload again. It returns how long the
-// Workload still waits. A Workload reactivated before then, by a user, only
-// loses the annotation.
-func (r *WorkloadReconciler) reactivate(ctx context.Context, wl *kueue.Workload) (time.Duration, error) {
-	v, ok := wl.Annotations[DeferredUntilAnnotation]
-	if !ok {
-		return 0, nil
-	}
-	// A value that does not parse reactivates at once.
-	until, _ := time.Parse(time.RFC3339, v)
-	inactive := !kueueworkload.IsActive(wl)
-	if wait := until.Sub(r.now()); inactive && wait > 0 {
-		return wait, nil
-	}
-	active := wl.DeepCopy()
-	active.Spec.Active = ptr.To(true)
-	delete(active.Annotations, DeferredUntilAnnotation)
-	if err := r.Client.Patch(ctx, active, client.MergeFrom(wl)); err != nil {
-		return 0, client.IgnoreNotFound(err)
-	}
-	if inactive {
-		r.Recorder.Eventf(wl, nil, corev1.EventTypeNormal, EventReactivated, "Reactivate", "deferral over: Kueue queues the Workload again")
-	}
-	return 0, nil
 }
 
 // requeue sets the check to Retry with requeueAfterSeconds from Kueue's backoff,
@@ -492,37 +392,6 @@ func (r *WorkloadReconciler) requeue(ctx context.Context, s site, wl *kueue.Work
 		return 0, err
 	}
 	return *st.RequeueAfterSeconds, nil
-}
-
-// deferred reports whether the site's start estimate gives q's attempt up
-// under delay: nothing of it created yet, neither its stage-in nor its job, and
-// a start further away than delay from when the executor asked, or none at all
-// while a submit limit of the site holds. A delay of 0 defers nothing.
-func deferred(q *v1alpha1.OffloadRequest, delay time.Duration) bool {
-	e := q.Status.Estimate
-	staging := meta.FindStatusCondition(q.Status.Conditions, v1alpha1.OffloadRequestStagingIn) != nil
-	if delay <= 0 || e == nil || q.Status.JobID != "" || staging {
-		return false
-	}
-	return e.StartTime == nil || e.StartTime.Sub(e.ProbeTime.Time) > delay
-}
-
-// deferrals is the deferrals of the check's next attempt: those of its newest
-// request, plus that one when the start estimate deferred it.
-func deferrals(reqs []v1alpha1.OffloadRequest, delay time.Duration) int32 {
-	var last *v1alpha1.OffloadRequest
-	for i := range reqs {
-		if last == nil || reqs[i].Spec.Attempt > last.Spec.Attempt {
-			last = &reqs[i]
-		}
-	}
-	if last == nil {
-		return 0
-	}
-	if deferred(last, delay) {
-		return last.Spec.Deferrals + 1
-	}
-	return last.Spec.Deferrals
 }
 
 // fail gives the Workload up for good with msg, as a kubelet that refuses its
@@ -617,7 +486,7 @@ func (r *WorkloadReconciler) writeCheck(ctx context.Context, wl *kueue.Workload,
 // lost.
 func progress(q *v1alpha1.OffloadRequest, namespace string) string {
 	st := &q.Status
-	job := jobOf(q)
+	job := q.JobName()
 	switch {
 	case meta.IsStatusConditionTrue(st.Conditions, v1alpha1.OffloadRequestStagingOut):
 		return withDetail(job+" ended, staging out", "", st.Message)
@@ -636,42 +505,14 @@ func progress(q *v1alpha1.OffloadRequest, namespace string) string {
 		return withDetail("staging in", "", st.Message)
 	case st.Reason != "" || st.Message != "":
 		return withDetail("waiting to submit", st.Reason, st.Message)
-	case st.Estimate != nil && st.JobID == "":
-		return estimateMessage(st.Estimate)
 	case meta.IsStatusConditionTrue(st.Conditions, v1alpha1.OffloadRequestAccepted):
 		return "accepted by the executor in namespace " + namespace
 	}
 	return waitingMessage(namespace)
 }
 
-// estimateMessage is the site's start estimate in a check message, in the
-// virtual kubelet's words.
-func estimateMessage(e *v1alpha1.StartEstimate) string {
-	if e.StartTime == nil {
-		return withDetail("no start time from Slurm", e.Reason, e.Message)
-	}
-	return fmt.Sprintf("Slurm expects to start %d node(s) at %s", e.Nodes, e.StartTime.UTC().Format(time.RFC3339))
-}
-
-// deferMessage is the check message of an attempt the start estimate
-// deferred, with held saying until when and what happens to the quota.
-func deferMessage(e *v1alpha1.StartEstimate, held string) string {
-	if e.StartTime == nil {
-		return estimateMessage(e) + "; " + held
-	}
-	return fmt.Sprintf("%s, in %d s: %s", estimateMessage(e), int64(e.StartTime.Sub(e.ProbeTime.Time).Seconds()), held)
-}
-
 func waitingMessage(namespace string) string {
 	return "waiting for the executor in namespace " + namespace
-}
-
-// jobOf names the request's job in check messages.
-func jobOf(q *v1alpha1.OffloadRequest) string {
-	if q.Status.JobID == "" {
-		return "the job"
-	}
-	return "job " + q.Status.JobID
 }
 
 func withDetail(msg, reason, detail string) string {

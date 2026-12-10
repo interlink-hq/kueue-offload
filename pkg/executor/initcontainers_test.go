@@ -7,6 +7,7 @@ import (
 	v1 "k8s.io/api/core/v1"
 
 	"github.com/matbun/kueue-offload/api/v1alpha1"
+	"github.com/matbun/kueue-offload/pkg/executorapi"
 )
 
 // interlink.eu/disable-offload-init-containers names, comma separated, init
@@ -16,10 +17,10 @@ func TestDisableOffloadInitContainers(t *testing.T) {
 	const list = " agent-injector, ,missing,cache "
 	for name, annotate := range map[string]func(*v1alpha1.OffloadRequest){
 		"template": func(q *v1alpha1.OffloadRequest) {
-			q.Spec.PodSets[0].Template.Annotations = map[string]string{DisableOffloadInitContainersAnnotation: list}
+			q.Spec.PodSets[0].Template.Annotations = map[string]string{executorapi.DisableOffloadInitContainersAnnotation: list}
 		},
 		"owner": func(q *v1alpha1.OffloadRequest) {
-			q.Spec.OwnerAnnotations = map[string]string{DisableOffloadInitContainersAnnotation: list}
+			q.Spec.OwnerAnnotations = map[string]string{executorapi.DisableOffloadInitContainersAnnotation: list}
 		},
 		"none": func(*v1alpha1.OffloadRequest) {},
 	} {

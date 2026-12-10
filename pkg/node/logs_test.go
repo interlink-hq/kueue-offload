@@ -2,10 +2,7 @@ package node
 
 import (
 	"bufio"
-	"bytes"
 	"context"
-	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,14 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/mux"
 	"github.com/virtual-kubelet/virtual-kubelet/errdefs"
 	vkapi "github.com/virtual-kubelet/virtual-kubelet/node/api"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apiserver/pkg/authentication/authenticator"
 	"k8s.io/apiserver/pkg/authentication/user"
 	"k8s.io/apiserver/pkg/authorization/authorizer"
-	utilexec "k8s.io/utils/exec"
 
 	"github.com/matbun/kueue-offload/api/v1alpha1"
 	"github.com/matbun/kueue-offload/pkg/executorapi"
@@ -173,6 +169,69 @@ func TestLogsFromTheNamespaceExecutor(t *testing.T) {
 	}
 }
 
+// A container of the pod that the job does not run has an empty log, without
+// asking the executor, so that kubectl logs --all-containers shows the others'
+// logs: an init container the annotation names, and one a webhook added to the
+// pod after the Workload was made, which no PodSet template has.
+func TestLogsOfContainerNotRun(t *testing.T) {
+	pod := testPod("train-1", "1")
+	pod.Annotations[executorapi.DisableOffloadInitContainersAnnotation] = "fetch"
+	pod.Spec.InitContainers = append(pod.Spec.InitContainers, corev1.Container{Name: "agent-injector"})
+	var calls []apiCall
+	called := false
+	p := &Provider{Reader: fakeClient(t, &calls, pod, testWorkload(), testConfig()),
+		executorURL: func(*v1alpha1.OffloadConfig, string) string { called = true; return "http://127.0.0.1:1" }}
+	for _, ctr := range []string{"agent-injector", "fetch"} {
+		r, err := p.GetContainerLogs(context.Background(), testNS, "train-1", ctr, vkapi.ContainerLogOpts{Follow: true})
+		if err != nil {
+			t.Fatalf("%s: %v", ctr, err)
+		}
+		if b, _ := io.ReadAll(r); len(b) != 0 || called {
+			t.Errorf("%s: log %q, executor called %v, want an empty log without a call", ctr, b, called)
+		}
+	}
+	// The annotation drops init containers only: a container it names goes to the
+	// executor, and so does a name the pod does not have, for the executor to say
+	// what it has.
+	pod.Annotations[executorapi.DisableOffloadInitContainersAnnotation] = "main"
+	p.Reader = fakeClient(t, &calls, pod, testWorkload(), testConfig())
+	for _, ctr := range []string{"main", "nosuch"} {
+		called = false
+		if _, err := p.GetContainerLogs(context.Background(), testNS, "train-1", ctr, vkapi.ContainerLogOpts{}); err == nil || !called {
+			t.Errorf("container %s: error %v, executor called %v, want the executor asked", ctr, err, called)
+		}
+	}
+}
+
+// A container that the pod and the Workload have but the rank's job does not
+// run, which only the executor knows (an init container the owner's annotation
+// drops, a container of another PodSet), has an empty log when the executor
+// marks its refusal; an unmarked refusal, or a marked one for a container the
+// pod lacks, stays an error.
+func TestLogsOfContainerTheExecutorSaysNotRun(t *testing.T) {
+	marked := true
+	p, queries := logsEnv(t, func(w http.ResponseWriter, _ *http.Request) {
+		if marked {
+			w.Header().Set(executorapi.LogsNotRunHeader, "true")
+		}
+		http.Error(w, "rank 1 of workload uid-wl has no container main", http.StatusBadRequest)
+	})
+	r, err := p.GetContainerLogs(context.Background(), testNS, "train-1", "main", vkapi.ContainerLogOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := io.ReadAll(r); len(b) != 0 || len(*queries) != 1 {
+		t.Errorf("log %q after %d executor calls, want an empty log after one", b, len(*queries))
+	}
+	if _, err := p.GetContainerLogs(context.Background(), testNS, "train-1", "nosuch", vkapi.ContainerLogOpts{}); !errdefs.IsInvalidInput(err) {
+		t.Errorf("marked, container not in the pod: error %v, want InvalidInput", err)
+	}
+	marked = false
+	if _, err := p.GetContainerLogs(context.Background(), testNS, "train-1", "main", vkapi.ContainerLogOpts{}); !errdefs.IsInvalidInput(err) {
+		t.Errorf("unmarked: error %v, want InvalidInput", err)
+	}
+}
+
 // A followed log reaches kubectl line by line while the executor streams it,
 // through the kubelet API's handler.
 func TestLogsFollowStreams(t *testing.T) {
@@ -236,61 +295,5 @@ func TestStats(t *testing.T) {
 	s, err := p.GetStatsSummary(context.Background())
 	if err != nil || s.Node.NodeName != testNode || s.Pods != nil {
 		t.Errorf("summary %+v, %v", s, err)
-	}
-}
-
-type execAttach struct{ out *bytes.Buffer }
-
-func (a execAttach) Stdin() io.Reader              { return nil }
-func (a execAttach) Stdout() io.WriteCloser        { return nopWriteCloser{a.out} }
-func (a execAttach) Stderr() io.WriteCloser        { return nil }
-func (a execAttach) TTY() bool                     { return false }
-func (a execAttach) Resize() <-chan vkapi.TermSize { return nil }
-
-type nopWriteCloser struct{ io.Writer }
-
-func (nopWriteCloser) Close() error { return nil }
-
-// kubectl exec reaches the executor of the pod's namespace with the pod's
-// Workload UID, rank and container, and the command, in the kubelet's exec
-// protocol: the output comes back, and a non-zero exit is the command's code.
-func TestExecThroughTheExecutor(t *testing.T) {
-	var queries []url.Values
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != executorapi.ExecPath {
-			http.NotFound(w, r)
-			return
-		}
-		queries = append(queries, r.URL.Query())
-		r = mux.SetURLVars(r, map[string]string{"namespace": testNS, "pod": "train-1", "container": "main"})
-		vkapi.HandleContainerExec(func(_ context.Context, _, _, _ string, cmd []string, a vkapi.AttachIO) error {
-			fmt.Fprintf(a.Stdout(), "ran %s\n", strings.Join(cmd, " "))
-			if cmd[0] == "false" {
-				return utilexec.CodeExitError{Err: errors.New("exit status 3"), Code: 3}
-			}
-			return nil
-		})(w, r)
-	}))
-	t.Cleanup(srv.Close)
-	var calls []apiCall
-	c := fakeClient(t, &calls, testPod("train-1", "1"), testWorkload(), testConfig())
-	p := &Provider{Reader: c, executorURL: func(*v1alpha1.OffloadConfig, string) string { return srv.URL }}
-
-	out := &bytes.Buffer{}
-	if err := p.RunInContainer(context.Background(), testNS, "train-1", "main", []string{"hostname", "-f"}, execAttach{out}); err != nil {
-		t.Fatal(err)
-	}
-	if out.String() != "ran hostname -f\n" {
-		t.Errorf("output %q", out.String())
-	}
-	want := url.Values{executorapi.ExecWorkloadUID: {"uid-wl"}, executorapi.ExecRank: {"1"}, executorapi.ExecContainer: {"main"},
-		"command": {"hostname", "-f"}, "output": {"1"}}
-	if len(queries) != 1 || queries[0].Encode() != want.Encode() {
-		t.Fatalf("queries %v, want %v", queries, want)
-	}
-	err := p.RunInContainer(context.Background(), testNS, "train-1", "main", []string{"false"}, execAttach{&bytes.Buffer{}})
-	var code utilexec.ExitError
-	if !errors.As(err, &code) || code.ExitStatus() != 3 {
-		t.Errorf("err %v, want exit code 3", err)
 	}
 }

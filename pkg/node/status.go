@@ -3,7 +3,6 @@ package node
 import (
 	"fmt"
 	"net"
-	"strconv"
 	"strings"
 	"time"
 
@@ -68,10 +67,10 @@ func podStatus(pod *corev1.Pod, wl *kueue.Workload, q *v1alpha1.OffloadRequest, 
 	case q == nil:
 		pendingStatus(st, pod, ReasonWaitingForAttempt, "", now)
 	case rank >= members:
-		rejectedStatus(st, pod, ReasonNotOffloaded, fmt.Sprintf("rank %d: %s has %d member(s)", rank, jobOf(q), members), now)
+		rejectedStatus(st, pod, ReasonNotOffloaded, fmt.Sprintf("rank %d: %s has %d member(s)", rank, q.JobName(), members), now)
 	case meta.IsStatusConditionTrue(q.Status.Conditions, v1alpha1.OffloadRequestFinished):
 		finishedStatus(st, pod, q, rank, now)
-	case !started(q) || rankWaits(q, rank):
+	case !q.JobStarted() || rankWaits(q, rank):
 		reason := q.Status.Reason
 		switch {
 		case reason != "":
@@ -84,14 +83,29 @@ func podStatus(pod *corev1.Pod, wl *kueue.Workload, q *v1alpha1.OffloadRequest, 
 	default:
 		runningStatus(st, pod, q, rank, now)
 	}
+	terminatedReasons(st)
 	return *st
 }
 
-// started reports whether q's job started at the site.
-func started(q *v1alpha1.OffloadRequest) bool {
-	return q.Status.StartTime != nil ||
-		meta.IsStatusConditionTrue(q.Status.Conditions, v1alpha1.OffloadRequestAdmitted) ||
-		meta.IsStatusConditionTrue(q.Status.Conditions, v1alpha1.OffloadRequestFinished)
+// terminatedReasons gives a terminated container without a reason, as a plugin
+// reports one, the reason a kubelet gives: Completed for exit code 0, else Error,
+// so that kubectl shows Completed, not ExitCode:0.
+func terminatedReasons(st *corev1.PodStatus) {
+	for _, list := range [][]corev1.ContainerStatus{st.InitContainerStatuses, st.ContainerStatuses} {
+		for i := range list {
+			if t := list[i].State.Terminated; t != nil && t.Reason == "" {
+				t.Reason = exitReason(t.ExitCode)
+			}
+		}
+	}
+}
+
+// exitReason is a kubelet's reason for a container that exited with code.
+func exitReason(code int32) string {
+	if code == 0 {
+		return "Completed"
+	}
+	return "Error"
 }
 
 // rankWaits reports whether member rank of q's started job has not started
@@ -201,11 +215,11 @@ func runningStatus(st *corev1.PodStatus, pod *corev1.Pod, q *v1alpha1.OffloadReq
 	notReady := ""
 	switch {
 	case meta.IsStatusConditionTrue(q.Status.Conditions, v1alpha1.OffloadRequestStagingOut):
-		notReady = jobOf(q) + " ended, staging out"
+		notReady = q.JobName() + " ended, staging out"
 	case r.State != v1alpha1.RankRunning:
-		notReady = fmt.Sprintf("rank %d of %s ended, the job runs on", rank, jobOf(q))
-	case rank == 0 && sh != nil && !sh.Ready:
-		notReady = "the shadow of " + jobOf(q) + " is not ready"
+		notReady = fmt.Sprintf("rank %d of %s ended, the job runs on", rank, q.JobName())
+	case rank == 0 && sh != nil && (!sh.Ready || net.ParseIP(sh.PodIP) == nil):
+		notReady = "the shadow of " + q.JobName() + " is not ready"
 	}
 	probed := map[string]bool{}
 	if t := rankTemplate(q, rank); t != nil {
@@ -315,7 +329,7 @@ func finishedStatus(st *corev1.PodStatus, pod *corev1.Pod, q *v1alpha1.OffloadRe
 		if detail == "" {
 			detail = q.Status.Message
 		}
-		st.Phase, st.Message = corev1.PodFailed, withDetail(jobOf(q)+" failed", detail)
+		st.Phase, st.Message = corev1.PodFailed, withDetail(q.JobName()+" failed", detail)
 	}
 	var memberCode int32
 	var own, ownInit []corev1.ContainerStatus
@@ -421,14 +435,10 @@ func runningContainer(ctr corev1.Container, own *corev1.ContainerStatus, start m
 }
 
 func terminatedContainer(ctr corev1.Container, code int32, started, finished metav1.Time) corev1.ContainerStatus {
-	reason := "Completed"
-	if code != 0 {
-		reason = "Error"
-	}
 	return corev1.ContainerStatus{
 		Name: ctr.Name, Image: ctr.Image, Started: ptr.To(false),
 		State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
-			ExitCode: code, Reason: reason, StartedAt: started, FinishedAt: finished,
+			ExitCode: code, Reason: exitReason(code), StartedAt: started, FinishedAt: finished,
 		}},
 	}
 }
@@ -500,18 +510,11 @@ func podFinished(pod *corev1.Pod) bool {
 
 // rankAnnotation is the rank pod stands for, or -1 when it has none.
 func rankAnnotation(pod *corev1.Pod) int {
-	n, err := strconv.Atoi(pod.Annotations[v1alpha1.RankAnnotation])
-	if err != nil || n < 0 {
+	rank, ok, err := v1alpha1.PodRank(pod)
+	if !ok || err != nil {
 		return -1
 	}
-	return n
-}
-
-func jobOf(q *v1alpha1.OffloadRequest) string {
-	if q.Status.JobID == "" {
-		return "the job"
-	}
-	return "job " + q.Status.JobID
+	return int(rank)
 }
 
 func withDetail(msg, detail string) string {
