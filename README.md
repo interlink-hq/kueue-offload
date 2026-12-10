@@ -83,8 +83,9 @@ kubectl apply --server-side -k config/membership  # its namespace and RBAC, the 
 ```
 
 Every push to `main` publishes the image `ghcr.io/interlink-hq/kueue-offload` (amd64 and arm64) as
-`:main`, `:sha-<commit>` and `:latest`, since there is no stable release yet; each tag publishes
-`:<tag>`. `config/manager` names `ghcr.io/interlink-hq/kueue-offload:latest`: pin a commit or a tag
+`:main` and `:sha-<commit>`. A release tag `X.Y.Z` publishes `:X.Y.Z` and moves `:latest` to it; a
+prerelease tag (`X.Y.Z-<suffix>`) publishes only `:<tag>`. `config/manager` names
+`ghcr.io/interlink-hq/kueue-offload:latest`, the newest release: pin a commit or a tag
 in a kustomization that includes `config/default`, with
 `images: [{name: ghcr.io/interlink-hq/kueue-offload, newTag: <tag>}]`, and the same tag in each
 OffloadConfig's `executorImage`.
