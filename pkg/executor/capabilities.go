@@ -8,7 +8,7 @@ import (
 
 	"github.com/containerd/containerd/log"
 
-	"github.com/matbun/kueue-offload/pkg/executorapi"
+	"github.com/interlink-hq/kueue-offload/pkg/executorapi"
 )
 
 // CapabilityPodGroupCreate is listed in a plugin's ping answer when it takes the

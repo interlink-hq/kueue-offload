@@ -14,7 +14,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	"github.com/matbun/kueue-offload/api/v1alpha1"
+	"github.com/interlink-hq/kueue-offload/api/v1alpha1"
 )
 
 // +kubebuilder:rbac:groups=interlink.eu,resources=offloadconfigs;identitymaps;projectquotas,verbs=get;list;watch

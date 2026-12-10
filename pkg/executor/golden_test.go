@@ -11,9 +11,9 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/yaml"
 
-	"github.com/matbun/kueue-offload/api/v1alpha1"
-	"github.com/matbun/kueue-offload/pkg/membership"
-	"github.com/matbun/kueue-offload/pkg/offload"
+	"github.com/interlink-hq/kueue-offload/api/v1alpha1"
+	"github.com/interlink-hq/kueue-offload/pkg/membership"
+	"github.com/interlink-hq/kueue-offload/pkg/offload"
 )
 
 // referenceFlavorsBefore is the reference OffloadConfig's flavors as they were

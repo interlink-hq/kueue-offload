@@ -6,7 +6,7 @@ import (
 	"github.com/containerd/containerd/log"
 	v1 "k8s.io/api/core/v1"
 
-	"github.com/matbun/kueue-offload/pkg/shadow"
+	"github.com/interlink-hq/kueue-offload/pkg/shadow"
 )
 
 // preExecAnnotation is shell the job script runs before the workload, as the

@@ -25,9 +25,9 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	kueue "sigs.k8s.io/kueue/apis/kueue/v1beta2"
 
-	"github.com/matbun/kueue-offload/api/v1alpha1"
-	"github.com/matbun/kueue-offload/pkg/node"
-	"github.com/matbun/kueue-offload/pkg/offload"
+	"github.com/interlink-hq/kueue-offload/api/v1alpha1"
+	"github.com/interlink-hq/kueue-offload/pkg/node"
+	"github.com/interlink-hq/kueue-offload/pkg/offload"
 )
 
 func main() {

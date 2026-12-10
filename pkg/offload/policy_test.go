@@ -20,7 +20,7 @@ import (
 	"k8s.io/apiserver/pkg/cel/environment"
 	"sigs.k8s.io/yaml"
 
-	"github.com/matbun/kueue-offload/api/v1alpha1"
+	"github.com/interlink-hq/kueue-offload/api/v1alpha1"
 )
 
 const policyFile = "../../config/admission/offloadrequest-policy.yaml"

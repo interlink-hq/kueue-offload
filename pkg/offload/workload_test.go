@@ -17,8 +17,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	kueue "sigs.k8s.io/kueue/apis/kueue/v1beta2"
 
-	"github.com/matbun/kueue-offload/api/v1alpha1"
-	"github.com/matbun/kueue-offload/pkg/executorapi"
+	"github.com/interlink-hq/kueue-offload/api/v1alpha1"
+	"github.com/interlink-hq/kueue-offload/pkg/executorapi"
 )
 
 func TestRequestPerAttemptWithResolvedPodSets(t *testing.T) {

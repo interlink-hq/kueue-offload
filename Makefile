@@ -1,4 +1,4 @@
-IMG ?= ghcr.io/matbun/kueue-offload:latest
+IMG ?= ghcr.io/interlink-hq/kueue-offload:latest
 VERSION ?= $(shell git describe --tags --always)
 GO ?= go
 CONTROLLER_GEN ?= $(shell command -v controller-gen 2>/dev/null || echo $(HOME)/go/bin/controller-gen)

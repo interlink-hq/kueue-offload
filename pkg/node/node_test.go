@@ -21,7 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 
-	"github.com/matbun/kueue-offload/api/v1alpha1"
+	"github.com/interlink-hq/kueue-offload/api/v1alpha1"
 )
 
 // The virtual node is a kubelet's node: labelled so that OS-selecting

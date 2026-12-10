@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matbun/kueue-offload/api/v1alpha1"
-	"github.com/matbun/kueue-offload/pkg/executorapi"
-	"github.com/matbun/kueue-offload/pkg/shadow"
+	"github.com/interlink-hq/kueue-offload/api/v1alpha1"
+	"github.com/interlink-hq/kueue-offload/pkg/executorapi"
+	"github.com/interlink-hq/kueue-offload/pkg/shadow"
 )
 
 // withLauncher returns a one-member request whose template names launcher.
