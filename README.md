@@ -134,11 +134,11 @@ a role granting the controller patch and delete on its nodes and patch on their 
 (`<OffloadConfig>-vk`, [docs/design.md](docs/design.md#virtual-node)), and the API server to reach the controller pod on port 10250
 ([docs/design.md](docs/design.md#virtual-node)).
 
-interLink 0.6.4-pre2, API server and Slurm plugin, runs all of the above except what these
-proposed Slurm plugin changes add ([docs/backends.md](docs/backends.md#summary)):
+The Slurm plugin must be 0.6.4-pre3 or later ([docs/backends.md](docs/backends.md#summary)), which
+added what kueue-offload relies on over 0.6.4-pre2:
 
 - A coordination port per gang job, 6379 only for Ray: https://github.com/interlink-hq/interlink-slurm-plugin/pull/183.
-- `/create` answering 503 for a transient sbatch refusal (a per-user job limit) and 400 for a
+- `/create` answering 503 for a transient sbatch refusal (a submit limit) and 400 for a
   permanent one, where 0.6.4-pre2 answers 504, read as an unreachable site; the Slurm state read
   exactly (`CA` as cancelled, `CF` as waiting): https://github.com/interlink-hq/interlink-slurm-plugin/pull/184.
 - `kubectl logs --tail` and `--limit-bytes` as on any pod, and a log followed on a network

@@ -26,8 +26,8 @@ Kueue paths follow `kueue-native.md` (`0.16.9 path`). The examples use a site `h
   a gang is refused, and a Workload marked `independent-pods` runs as one job per pod.
 - `/create` and `/createPodGroup` answer 503 for a transient refusal (submit limit, scheduler
   down) and 4xx for a permanent one.
-- interLink 0.6.4-pre2, API server and Slurm plugin, is the base. These parts need a proposed
-  Slurm plugin change:
+- The base is the interLink API server 0.6.4-pre2 and the Slurm plugin 0.6.4-pre3. These parts
+  need what the plugin added in 0.6.4-pre3:
   - https://github.com/interlink-hq/interlink-slurm-plugin/pull/183: a coordination port per gang job, 6379 only for Ray.
   - https://github.com/interlink-hq/interlink-slurm-plugin/pull/184: 503 and 400 from `/create` (3.3), and the Slurm state read exactly (3.4).
   - https://github.com/interlink-hq/interlink-slurm-plugin/pull/185: `--tail` and `--limit-bytes` as the kubelet answers them (on 0.6.4-pre2 they return
@@ -258,8 +258,8 @@ survives the API server (section 2). The virtual kubelet treats every non-succes
 way (`createRequest` in il `pkg/virtualkubelet/execute.go`), so this convention changes nothing
 for it. The Slurm plugin's `/createPodGroup` follows it (slurm `podgroup.go:245-263`). On
 0.6.4-pre2 its `/create` answers 504 to a failed sbatch or a bad body (slurm `Create.go:47`,
-`:161`), which the executor reads as a site that cannot be reached (last row); with
-https://github.com/interlink-hq/interlink-slurm-plugin/pull/184 it answers 503 for a transient sbatch refusal and 400 for a permanent one or a bad body.
+`:161`), which the executor reads as a site that cannot be reached (last row); since
+0.6.4-pre3 (https://github.com/interlink-hq/interlink-slurm-plugin/pull/184) it answers 503 for a transient sbatch refusal and 400 for a permanent one or a bad body.
 
 ### 3.4 Job state from /status alone
 
@@ -276,7 +276,7 @@ The executor derives the job's state only from `/status` (`pkg/executor/server.g
   limit (`SlurmJobTimeout`, slurm `Status.go:35`) are copied into the message.
 
 On 0.6.4-pre2 the Slurm plugin reads `CF` as failed and reports `CA` with no reason `Cancelled`
-(slurm `Status.go:332-337`). With https://github.com/interlink-hq/interlink-slurm-plugin/pull/184 it reads the Slurm state exactly: `CA` terminated with
+(slurm `Status.go:332-337`). Since 0.6.4-pre3 (https://github.com/interlink-hq/interlink-slurm-plugin/pull/184) it reads the Slurm state exactly: `CA` terminated with
 reason `Cancelled`, `CF` waiting.
 
 ### 3.5 Workload shapes

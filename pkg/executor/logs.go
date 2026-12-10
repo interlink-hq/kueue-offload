@@ -103,6 +103,7 @@ func (d *Executor) GetLogsHandler(w http.ResponseWriter, r *http.Request) {
 	members := memberPods(jobRequestOf(req))
 	logs := memberLogs(members, container)
 	if len(logs) == 0 {
+		w.Header().Set(executorapi.LogsNotRunHeader, "true")
 		http.Error(w, "no container "+container+" in workload "+uid, http.StatusBadRequest)
 		return
 	}
@@ -126,6 +127,7 @@ func (d *Executor) GetLogsHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		i := slices.IndexFunc(logs, func(l memberLog) bool { return l.rank == rank })
 		if i < 0 {
+			w.Header().Set(executorapi.LogsNotRunHeader, "true")
 			http.Error(w, fmt.Sprintf("rank %d of workload %s has no container %s", rank, uid, container), http.StatusBadRequest)
 			return
 		}

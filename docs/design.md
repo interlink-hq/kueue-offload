@@ -362,7 +362,7 @@ The executor of the namespace whose site is `spec.site` takes a request by addin
 | condition `Admitted` | `True` while a container of a rank runs, or the head has a node; `False` while the job waits in the site's queue, also while ranks of independent pods wait for the site after the others ended |
 | condition `StagingOut` | `True` while the stage-out Job of an ended job runs |
 | condition `Finished` | `True` once every rank ended and staging out is done: reason `Succeeded` (every rank exited 0) or `Failed`, with the message saying why (the failed rank, `SlurmJobTimeout`, `OOMKilled`, the site refusing the job, a failed stage-out) |
-| condition `Evicted` | `True` when the job was lost: a container terminated with reason `Cancelled` (cancelled outside the executor; the Slurm plugin reports it with https://github.com/interlink-hq/interlink-slurm-plugin/pull/184), or a rank missing from the plugin's status for `Executor.LostTimeout` (reason `Vanished`); `False` with reason `RankMissing` while a rank is missing, since its `lastTransitionTime` |
+| condition `Evicted` | `True` when the job was lost: a container terminated with reason `Cancelled` (cancelled outside the executor; the Slurm plugin reports it since 0.6.4-pre3, https://github.com/interlink-hq/interlink-slurm-plugin/pull/184), or a rank missing from the plugin's status for `Executor.LostTimeout` (reason `Vanished`); `False` with reason `RankMissing` while a rank is missing, since its `lastTransitionTime` |
 | `reason`, `message` | what it is doing or waiting for: the first waiting container's reason and message of a queued job; for a submit refused for now (staging in, the plugin's 503, a cluster read that failed) why |
 | `jobID`, `nodeName`, `nodes`, `socketDir`, `startTime`, `completionTime` | as the plugin's `/status` reports them; for independent pods `jobID` lists every rank's job, comma-separated, or the first and the last past eight; `nodeName` is the head rank's node, the one the shadow tunnels to |
 | `ranks[]` | `rank`, `podUID` (empty for a rank of independent pods that waits for the site), `jobID` (for independent pods the one `/create` named), `nodeName` (the member's compute node), `state` (`queued`, `running`, `completed`, `failed`), `exitCode`, `containers` and `initContainers` (`corev1.ContainerStatus` as the plugin reports them); what the rank's pod on the virtual node shows ([Virtual node](#virtual-node)) |
@@ -455,6 +455,11 @@ as the plugin returns it (for Slurm, the job's `job.out` and the container's out
 instance), `tail` with `limitBytes` and `sinceSeconds` with `sinceTime` (the interLink API server
 refuses both pairs), a `sinceTime` that does not parse, and, without `follow`, a rank whose job
 has not started or that waits for the site (`container <c> of rank <n> is waiting to start`).
+A container the job does not run for the rank (its PodSet's template lacks it once the owner's
+annotations are merged and the init containers `interlink.eu/disable-offload-init-containers`
+names are dropped) is a 400 with the header `X-Kueue-Offload-Not-Run: true`; the node answers it
+with an empty log when the pod has the container, so that `kubectl logs --all-containers` shows
+the others.
 
 The logs are those of the Workload's newest submitted request that still carries the executor's
 finalizer; with none, 404. A followed log starts once the job ran (the request's `startTime`,
@@ -713,8 +718,8 @@ A `/create` that fails makes the executor `/delete` the members created so far; 
 it `/delete` them all. A 503 leaves the request waiting, with the
 plugin's text as message and a heartbeat; a 400, 403 or 422 refuses it (`Accepted=False`) with
 the plugin's text; anything else leaves it waiting without a heartbeat ([backends.md](backends.md)
-3.3). The Slurm plugin's `/createPodGroup` answers so; its `/create` does with
-https://github.com/interlink-hq/interlink-slurm-plugin/pull/184, and on 0.6.4-pre2 answers 504, which reads as a site that cannot be reached.
+3.3). The Slurm plugin's `/createPodGroup` answers so; its `/create` does since 0.6.4-pre3
+(https://github.com/interlink-hq/interlink-slurm-plugin/pull/184), and on 0.6.4-pre2 answers 504, which reads as a site that cannot be reached.
 
 `/status` sends every created member with `status.phase` `Pending` until a rank ran, then
 `Running`: the API server asks the plugin again only for pods in one of those phases. Values of
@@ -940,7 +945,7 @@ OffloadConfig's `executorService` and `executorPort`, and streams the answer: `-
 `--tail`, `--limit-bytes`, `--since`, `--since-time` and `--timestamps` as the plugin gives them
 (the Slurm plugin writes no timestamps), `--previous` refused ([GET /getLogs](#get-getlogs)). The
 Slurm plugin answers `--tail` and `--limit-bytes` as a kubelet does, and follows a log on a
-network filesystem, with https://github.com/interlink-hq/interlink-slurm-plugin/pull/185; on 0.6.4-pre2 `--tail` and `--limit-bytes` return one line or
+network filesystem, since 0.6.4-pre3 (https://github.com/interlink-hq/interlink-slurm-plugin/pull/185); on 0.6.4-pre2 `--tail` and `--limit-bytes` return one line or
 byte too many, and can panic. Nothing is stored
 in the cluster, so no kubelet log file bounds a large log.
 

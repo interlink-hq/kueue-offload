@@ -203,6 +203,35 @@ func TestLogsOfContainerNotRun(t *testing.T) {
 	}
 }
 
+// A container that the pod and the Workload have but the rank's job does not
+// run, which only the executor knows (an init container the owner's annotation
+// drops, a container of another PodSet), has an empty log when the executor
+// marks its refusal; an unmarked refusal, or a marked one for a container the
+// pod lacks, stays an error.
+func TestLogsOfContainerTheExecutorSaysNotRun(t *testing.T) {
+	marked := true
+	p, queries := logsEnv(t, func(w http.ResponseWriter, _ *http.Request) {
+		if marked {
+			w.Header().Set(executorapi.LogsNotRunHeader, "true")
+		}
+		http.Error(w, "rank 1 of workload uid-wl has no container main", http.StatusBadRequest)
+	})
+	r, err := p.GetContainerLogs(context.Background(), testNS, "train-1", "main", vkapi.ContainerLogOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := io.ReadAll(r); len(b) != 0 || len(*queries) != 1 {
+		t.Errorf("log %q after %d executor calls, want an empty log after one", b, len(*queries))
+	}
+	if _, err := p.GetContainerLogs(context.Background(), testNS, "train-1", "nosuch", vkapi.ContainerLogOpts{}); !errdefs.IsInvalidInput(err) {
+		t.Errorf("marked, container not in the pod: error %v, want InvalidInput", err)
+	}
+	marked = false
+	if _, err := p.GetContainerLogs(context.Background(), testNS, "train-1", "main", vkapi.ContainerLogOpts{}); !errdefs.IsInvalidInput(err) {
+		t.Errorf("unmarked: error %v, want InvalidInput", err)
+	}
+}
+
 // A followed log reaches kubectl line by line while the executor streams it,
 // through the kubelet API's handler.
 func TestLogsFollowStreams(t *testing.T) {

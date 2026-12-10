@@ -30,6 +30,13 @@ const (
 	LogsPrevious     = "previous"
 )
 
+// LogsNotRunHeader is "true" on GetLogsPath's answer 400 to a container that
+// the job does not run for the rank asked: one its PodSet's template lacks
+// once the owner's annotations are merged and the init containers that
+// DisableOffloadInitContainersAnnotation names are dropped. The virtual node
+// answers it with an empty log when the pod has the container.
+const LogsNotRunHeader = "X-Kueue-Offload-Not-Run"
+
 // SessionHeader carries the Workload UID on every call to the interLink API
 // server, for tracing.
 const SessionHeader = "InterLink-Http-Session"

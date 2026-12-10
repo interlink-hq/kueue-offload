@@ -59,8 +59,11 @@ func (p *Provider) httpClient() *http.Client {
 // answer of 404 is NotFound and another 4xx InvalidInput, which the kubelet API
 // answers with 404 and 400: kubectl prints the executor's message, for example
 // that the container waits to start. A container of the pod that the job does
-// not run (jobRunsContainer) has an empty log, as a kubelet's container that
-// wrote nothing, so that kubectl logs --all-containers shows the others.
+// not run has an empty log, as a kubelet's container that wrote nothing, so
+// that kubectl logs --all-containers shows the others: one jobRunsContainer
+// rules out from the pod and the Workload without a call, or one the executor
+// answers with executorapi.LogsNotRunHeader, which it decides from the rank's
+// own template with the owner's annotations merged.
 func (p *Provider) GetContainerLogs(ctx context.Context, namespace, podName, container string, opts vkapi.ContainerLogOpts) (io.ReadCloser, error) {
 	if opts.Previous {
 		return nil, errdefs.InvalidInput("an offloaded container has no previous instance")
@@ -107,6 +110,9 @@ func (p *Provider) GetContainerLogs(ctx context.Context, namespace, podName, con
 		return res.Body, nil
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusBadRequest && res.Header.Get(executorapi.LogsNotRunHeader) == "true" && hasContainer(pod.Spec, container) {
+		return io.NopCloser(strings.NewReader("")), nil
+	}
 	body, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
 	msg := strings.TrimSpace(string(body))
 	switch {
