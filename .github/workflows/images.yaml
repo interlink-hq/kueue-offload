@@ -1,7 +1,8 @@
 name: images
 
-# ghcr.io/<owner>/kueue-offload, amd64 and arm64. Every push to main publishes :main, :latest and
-# :sha-<commit>: there is no stable release yet, so :latest follows main. A tag publishes :<tag>.
+# ghcr.io/<owner>/kueue-offload, amd64 and arm64. Every push to main publishes :main and
+# :sha-<commit>. A release tag X.Y.Z publishes :X.Y.Z and moves :latest to it, so the :latest that
+# config/manager names is the newest release; a prerelease tag (X.Y.Z-suffix) publishes only :<tag>.
 # A pull request builds the image without pushing it. The image's version, which the nodes report
 # as their kubelet version, is git describe, as in the Makefile.
 on:
@@ -42,9 +43,9 @@ jobs:
           flavor: latest=false
           tags: |
             type=ref,event=branch
-            type=raw,value=latest,enable={{is_default_branch}}
             type=sha,enable=${{ github.ref_type == 'branch' }}
             type=ref,event=tag
+            type=raw,value=latest,enable=${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') }}
       - uses: docker/build-push-action@v6
         with:
           context: .
