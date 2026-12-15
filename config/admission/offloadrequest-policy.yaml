@@ -3,16 +3,17 @@
 # alone: anyone else with write on the kind is held to the same split.
 #   - only the offload controller creates a request, changes its spec or its site label (the
 #     executors select on that label), and adds or removes its finalizer offload.interlink.eu/attempt;
-#   - only the executor of the request's own namespace writes its status and adds or removes its
-#     finalizer offload.interlink.eu/executor.
+#   - only the executor of the request's own namespace and site writes its status and adds or
+#     removes its finalizer offload.interlink.eu/executor.
 # Other metadata changes stay open, so the garbage collector can drop an owner reference or its
 # own finalizers. Deletion is not matched: the controller and the garbage collector delete, and
 # deleting cancels the job.
 #
-# The ServiceAccounts are the controller's (config/rbac/service_account.yaml) and the one the
-# executor template renders in each tenant namespace, named after OffloadConfig executorService
-# (default kueue-offload-executor). With several OffloadConfigs, list every executorService in
-# the variable executor.
+# The ServiceAccounts are the controller's (config/rbac/service_account.yaml) and the executor's,
+# kueue-offload-executor-<site> in the request's namespace, where <site> is the request's label
+# offload.interlink.eu/site. The executor template names it after OffloadConfig executorService,
+# whose default is that name. So an executor writes only its own site's requests, and adding or
+# removing a site needs no change here.
 # To release a request whose executor is gone for good, an administrator deletes the binding,
 # removes the finalizer and applies the binding again.
 apiVersion: admissionregistration.k8s.io/v1
@@ -30,8 +31,6 @@ spec:
   variables:
   - name: controller
     expression: request.userInfo.username == 'system:serviceaccount:kueue-offload:kueue-offload'
-  - name: executor
-    expression: "['kueue-offload-executor'].exists(n, request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':' + n)"
   # oldObject is null on CREATE
   - name: finalizers
     expression: "has(object.metadata.finalizers) ? object.metadata.finalizers : []"
@@ -45,6 +44,8 @@ spec:
     expression: "has(object.metadata.labels) && 'offload.interlink.eu/site' in object.metadata.labels ? object.metadata.labels['offload.interlink.eu/site'] : ''"
   - name: oldSite
     expression: "oldObject != null && has(oldObject.metadata.labels) && 'offload.interlink.eu/site' in oldObject.metadata.labels ? oldObject.metadata.labels['offload.interlink.eu/site'] : ''"
+  - name: executor
+    expression: "request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':kueue-offload-executor-' + variables.site"
   validations:
   - expression: request.operation != 'CREATE' || variables.controller
     message: only the offload controller creates OffloadRequests
@@ -55,13 +56,13 @@ spec:
     reason: Forbidden
   # subResource is absent from the request of the main resource
   - expression: "!has(request.subResource) || request.subResource != 'status' || variables.executor"
-    message: only the executor of the OffloadRequest's namespace writes its status
+    message: only the executor of the OffloadRequest's namespace and site writes its status
     reason: Forbidden
   - expression: "!variables.attemptChanged || variables.controller"
     message: only the offload controller adds or removes the finalizer offload.interlink.eu/attempt
     reason: Forbidden
   - expression: "!variables.executorChanged || variables.executor"
-    message: only the executor of the OffloadRequest's namespace adds or removes the finalizer offload.interlink.eu/executor
+    message: only the executor of the OffloadRequest's namespace and site adds or removes the finalizer offload.interlink.eu/executor
     reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1

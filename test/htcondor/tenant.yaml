@@ -21,13 +21,13 @@ spec:
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: kueue-offload-executor
+  name: kueue-offload-executor-hpc-a
   namespace: team-a
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: kueue-offload-executor
+  name: kueue-offload-executor-hpc-a
   namespace: team-a
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -35,13 +35,13 @@ roleRef:
   name: kueue-offload-executor
 subjects:
 - kind: ServiceAccount
-  name: kueue-offload-executor
+  name: kueue-offload-executor-hpc-a
   namespace: team-a
 ---
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: kueue-offload-executor
+  name: kueue-offload-executor-hpc-a
   namespace: team-a
 data:
   executor.yaml: |
@@ -67,17 +67,17 @@ data:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: kueue-offload-executor
+  name: kueue-offload-executor-hpc-a
   namespace: team-a
 spec:
   replicas: 1
   selector:
-    matchLabels: {app: kueue-offload-executor}
+    matchLabels: {app: kueue-offload-executor-hpc-a}
   template:
     metadata:
-      labels: {app: kueue-offload-executor}
+      labels: {app: kueue-offload-executor-hpc-a}
     spec:
-      serviceAccountName: kueue-offload-executor
+      serviceAccountName: kueue-offload-executor-hpc-a
       containers:
       - name: executor
         image: kueue-offload-e2e/kueue-offload:dev
@@ -104,25 +104,25 @@ spec:
           privileged: true
       volumes:
       - name: config
-        configMap: {name: kueue-offload-executor}
+        configMap: {name: kueue-offload-executor-hpc-a}
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: kueue-offload-executor
+  name: kueue-offload-executor-hpc-a
   namespace: team-a
 spec:
-  selector: {app: kueue-offload-executor}
+  selector: {app: kueue-offload-executor-hpc-a}
   ports:
   - {port: 8000, targetPort: 8000}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: kueue-offload-executor
+  name: kueue-offload-executor-hpc-a
   namespace: team-a
 spec:
-  podSelector: {matchLabels: {app: kueue-offload-executor}}
+  podSelector: {matchLabels: {app: kueue-offload-executor-hpc-a}}
   policyTypes: [Ingress]
   ingress:
   - from:

@@ -77,11 +77,14 @@ spec:
                 minimum: 1
                 type: integer
               executorService:
-                default: kueue-offload-executor
                 description: |-
                   executorService is the name of the executor Service in every tenant
                   namespace, which the offload controller's virtual node reads job logs
-                  from. The membership controller passes it to the executor template.
+                  from. The membership controller passes it to the executor template, which
+                  names the executor's ServiceAccount after it too. Default:
+                  kueue-offload-executor-<worker>, with the worker of workers, the only
+                  ServiceAccount the admission policy lets write the status of that site's
+                  OffloadRequests.
                 type: string
               flavors:
                 additionalProperties:

@@ -146,7 +146,7 @@ func (e *env) executorObjects(ns string) []string {
 		"ServiceAccount": &corev1.ServiceAccount{}, "RoleBinding": &rbacv1.RoleBinding{}, "ConfigMap": &corev1.ConfigMap{},
 		"Deployment": &appsv1.Deployment{}, "Service": &corev1.Service{}, "NetworkPolicy": &networkingv1.NetworkPolicy{},
 	} {
-		if e.get(types.NamespacedName{Namespace: ns, Name: "kueue-offload-executor"}, obj) {
+		if e.get(types.NamespacedName{Namespace: ns, Name: testExecutor}, obj) {
 			out = append(out, kind)
 		}
 	}
@@ -551,7 +551,7 @@ func TestOffboardDeletesPerAccountObjects(t *testing.T) {
 	const text = `apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: kueue-offload-executor
+  name: kueue-offload-executor-hpc-a
 data: {user: {{ quote .HPCUser }}}
 {{- range .Accounts }}
 ---

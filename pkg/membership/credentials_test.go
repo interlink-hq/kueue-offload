@@ -17,7 +17,7 @@ import (
 func (e *env) executorPod(ns, name string, waiting *corev1.ContainerStateWaiting) {
 	e.t.Helper()
 	p := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, Labels: map[string]string{"app": "kueue-offload-executor"}},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, Labels: map[string]string{"app": testExecutor}},
 		Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "executor", Image: "executor:1"}}},
 	}
 	if err := e.c.Create(context.Background(), p); err != nil {
@@ -65,10 +65,10 @@ func TestMissingCredentialsFromExecutorPods(t *testing.T) {
 		t.Fatal("annotation set without evidence")
 	}
 
-	e.executorPod("alice", "kueue-offload-executor-1", &corev1.ContainerStateWaiting{
+	e.executorPod("alice", testExecutor+"-1", &corev1.ContainerStateWaiting{
 		Reason: "CreateContainerConfigError", Message: `secret "hpc-a-submit-key" not found`,
 	})
-	e.executorPod("bob", "kueue-offload-executor-1", &corev1.ContainerStateWaiting{
+	e.executorPod("bob", testExecutor+"-1", &corev1.ContainerStateWaiting{
 		Reason: "ImagePullBackOff", Message: `Back-off pulling image "executor:1"`,
 	})
 	if after := e.sync(); after != time.Minute {
@@ -81,7 +81,7 @@ func TestMissingCredentialsFromExecutorPods(t *testing.T) {
 		t.Errorf("bob's image pull failure reported as missing credentials")
 	}
 	warn := e.eventsWith(EventMissingCredentials)
-	if len(warn) != 1 || !strings.Contains(warn[0], "hpc-a-submit-key") || !strings.Contains(warn[0], "Deployment kueue-offload-executor") {
+	if len(warn) != 1 || !strings.Contains(warn[0], "hpc-a-submit-key") || !strings.Contains(warn[0], "Deployment "+testExecutor) {
 		t.Errorf("missing credentials events %v", warn)
 	}
 
@@ -120,8 +120,8 @@ func TestMissingCredentialsFromMountEvents(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
 			e.sync()
-			e.executorPod("alice", "kueue-offload-executor-1", &corev1.ContainerStateWaiting{Reason: "ContainerCreating"})
-			e.podEvent("alice", "kueue-offload-executor-1", "FailedMount", tc.msg, e.r.now().Add(-tc.age))
+			e.executorPod("alice", testExecutor+"-1", &corev1.ContainerStateWaiting{Reason: "ContainerCreating"})
+			e.podEvent("alice", testExecutor+"-1", "FailedMount", tc.msg, e.r.now().Add(-tc.age))
 			// An event about another pod never counts.
 			e.podEvent("alice", "notebook-0", "FailedMount", `secret "other" not found`, e.r.now())
 			e.sync()
@@ -144,7 +144,7 @@ func TestMissingCredentialsFromMountEvents(t *testing.T) {
 func (e *env) secretVersions(ns string) string {
 	e.t.Helper()
 	d := &appsv1.Deployment{}
-	if !e.get(types.NamespacedName{Namespace: ns, Name: "kueue-offload-executor"}, d) {
+	if !e.get(types.NamespacedName{Namespace: ns, Name: testExecutor}, d) {
 		e.t.Fatalf("executor Deployment missing in %s", ns)
 	}
 	return d.Spec.Template.Annotations[SecretVersionsAnnotation]
@@ -215,7 +215,7 @@ func TestConfigChangeRollsExecutor(t *testing.T) {
 	e.sync()
 	hash := func(ns string) string {
 		d := &appsv1.Deployment{}
-		if !e.get(types.NamespacedName{Namespace: ns, Name: "kueue-offload-executor"}, d) {
+		if !e.get(types.NamespacedName{Namespace: ns, Name: testExecutor}, d) {
 			t.Fatalf("executor Deployment missing in %s", ns)
 		}
 		return d.Spec.Template.Annotations[ConfigHashAnnotation]

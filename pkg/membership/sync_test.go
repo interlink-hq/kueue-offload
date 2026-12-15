@@ -133,7 +133,7 @@ func TestSyncCreatesMemberships(t *testing.T) {
 		rendered = append(rendered, cm.Namespace+"/"+cm.Name)
 	}
 	sort.Strings(rendered)
-	if !reflect.DeepEqual(rendered, []string{"alice/kueue-offload-executor", "bob/kueue-offload-executor"}) {
+	if !reflect.DeepEqual(rendered, []string{"alice/" + testExecutor, "bob/" + testExecutor}) {
 		t.Errorf("rendered ConfigMaps %v", rendered)
 	}
 	for ns, want := range map[string][]string{"alice": {"proj42", "proj99"}, "bob": {"proj42"}} {
@@ -144,7 +144,7 @@ func TestSyncCreatesMemberships(t *testing.T) {
 		}
 	}
 	d := &appsv1.Deployment{}
-	if !e.get(types.NamespacedName{Namespace: "alice", Name: "kueue-offload-executor"}, d) {
+	if !e.get(types.NamespacedName{Namespace: "alice", Name: testExecutor}, d) {
 		t.Fatal("executor Deployment missing")
 	}
 	if d.Labels[ManagedByLabel] != ManagedByValue || d.Labels[SiteLabel] != testSite || d.Spec.Template.Spec.Containers[0].Image != "executor:1" {
@@ -216,7 +216,7 @@ func TestRemovedAssociationRevokesOnlyThatMembership(t *testing.T) {
 	if _, ok := lqs["alice/hpc-a-proj42"]; !ok {
 		t.Errorf("LocalQueue alice/hpc-a-proj42 removed")
 	}
-	if !e.get(types.NamespacedName{Namespace: "alice", Name: "kueue-offload-executor"}, &appsv1.Deployment{}) {
+	if !e.get(types.NamespacedName{Namespace: "alice", Name: testExecutor}, &appsv1.Deployment{}) {
 		t.Errorf("executor Deployment removed")
 	}
 	if got := e.executorConfig("alice").Sites["hpc-a"].AllowedAccounts; !reflect.DeepEqual(got, []string{"proj42"}) {
@@ -242,7 +242,7 @@ func TestRemovedAssociationRevokesOnlyThatMembership(t *testing.T) {
 	if _, ok := e.localQueues()["alice/hpc-a-proj42"]; ok {
 		t.Errorf("LocalQueue alice/hpc-a-proj42 kept")
 	}
-	if !e.get(types.NamespacedName{Namespace: "alice", Name: "kueue-offload-executor"}, &appsv1.Deployment{}) {
+	if !e.get(types.NamespacedName{Namespace: "alice", Name: testExecutor}, &appsv1.Deployment{}) {
 		t.Errorf("executor Deployment removed")
 	}
 }
@@ -317,7 +317,7 @@ func TestOtherSlurmClusterIgnored(t *testing.T) {
 }
 
 func TestTemplateRefusals(t *testing.T) {
-	cm := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: kueue-offload-executor\ndata:\n  accounts: {{ join \",\" .Accounts | quote }}\n"
+	cm := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: kueue-offload-executor-hpc-a\ndata:\n  accounts: {{ join \",\" .Accounts | quote }}\n"
 	cases := map[string]string{
 		"cluster scoped":  cm + "---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: executor-{{ .Namespace }}\nrules: []\n",
 		"other namespace": cm + "---\napiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: executor\n  namespace: kube-system\n",
@@ -374,7 +374,7 @@ func TestTemplateParts(t *testing.T) {
 	// Template syntax, quotes, $ and blank lines in a raw file reach the
 	// rendered object as they are.
 	raw := "{{ .Namespace }} {{ broken\n\"quoted\" 'single' $HOME ${1:-x} \\n\n\n\ttab <&>\n"
-	part := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: kueue-offload-executor\ndata:\n  raw: {{ file \"raw\" | toJson }}\n"
+	part := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: kueue-offload-executor-hpc-a\ndata:\n  raw: {{ file \"raw\" | toJson }}\n"
 	e := newEnv(t, partsConfigMap(map[string]string{
 		"template.yaml": `{{ template "a.tpl.yaml" . }}`,
 		"a.tpl.yaml":    part,
@@ -533,7 +533,7 @@ func TestSampleTemplateRenders(t *testing.T) {
 		t.Fatal(err)
 	}
 	objs, err := renderObjects(tmpl, TemplateData{Namespace: "alice", Site: "hpc-a", HPCUser: "alice",
-		Accounts: []string{"proj42", "proj99"}, Image: "executor:1", ExecutorService: "kueue-offload-executor", ExecutorPort: 8000})
+		Accounts: []string{"proj42", "proj99"}, Image: "executor:1", ExecutorService: testExecutor, ExecutorPort: 8000})
 	if err != nil {
 		t.Fatal(err)
 	}

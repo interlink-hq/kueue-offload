@@ -114,11 +114,25 @@ func TestOffloadRequestPolicy(t *testing.T) {
 	const (
 		ns         = "team-a"
 		controller = "system:serviceaccount:kueue-offload:kueue-offload"
-		executor   = "system:serviceaccount:team-a:kueue-offload-executor"
-		otherExec  = "system:serviceaccount:team-b:kueue-offload-executor"
 		tenant     = "alice"
 		gc         = "system:serviceaccount:kube-system:generic-garbage-collector"
 	)
+	// The executor's ServiceAccount is the default executorService of the
+	// request's site, so the policy and the Go default cannot drift apart.
+	executorOf := func(namespace, site string) string {
+		cfg := &v1alpha1.OffloadConfig{Spec: v1alpha1.OffloadConfigSpec{Workers: []string{site}}}
+		return "system:serviceaccount:" + namespace + ":" + cfg.ExecutorServiceName()
+	}
+	var (
+		executor  = executorOf(ns, "hpc-a")
+		otherExec = executorOf("team-b", "hpc-a")
+		otherSite = executorOf(ns, "hpc-b")
+		// The ServiceAccount name without a site.
+		shared = "system:serviceaccount:team-a:kueue-offload-executor"
+	)
+	if executor != "system:serviceaccount:team-a:kueue-offload-executor-hpc-a" {
+		t.Fatalf("executor %s", executor)
+	}
 	created := &v1alpha1.OffloadRequest{
 		TypeMeta: metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "OffloadRequest"},
 		ObjectMeta: metav1.ObjectMeta{
@@ -150,6 +164,18 @@ func TestOffloadRequestPolicy(t *testing.T) {
 		{name: "the executor of another namespace takes it", user: otherExec, op: admission.Update, old: created,
 			change: func(q *v1alpha1.OffloadRequest) { q.Finalizers = append(q.Finalizers, v1alpha1.ExecutorFinalizer) },
 			deny:   "finalizer offload.interlink.eu/executor"},
+		{name: "the executor of another site takes it", user: otherSite, op: admission.Update, old: created,
+			change: func(q *v1alpha1.OffloadRequest) { q.Finalizers = append(q.Finalizers, v1alpha1.ExecutorFinalizer) },
+			deny:   "finalizer offload.interlink.eu/executor"},
+		{name: "the executor of another site moves it to its site and takes it", user: otherSite, op: admission.Update, old: created,
+			change: func(q *v1alpha1.OffloadRequest) {
+				q.Labels[v1alpha1.SiteLabel] = "hpc-b"
+				q.Finalizers = append(q.Finalizers, v1alpha1.ExecutorFinalizer)
+			},
+			deny: "site label"},
+		{name: "a tenant takes it", user: tenant, op: admission.Update, old: created,
+			change: func(q *v1alpha1.OffloadRequest) { q.Finalizers = append(q.Finalizers, v1alpha1.ExecutorFinalizer) },
+			deny:   "finalizer offload.interlink.eu/executor"},
 		{name: "the executor writes the status", user: executor, op: admission.Update, sub: "status", old: taken,
 			change: func(q *v1alpha1.OffloadRequest) { q.Status.JobID = "123" }},
 		{name: "the controller writes the status", user: controller, op: admission.Update, sub: "status", old: taken,
@@ -157,6 +183,10 @@ func TestOffloadRequestPolicy(t *testing.T) {
 		{name: "a tenant writes the status", user: tenant, op: admission.Update, sub: "status", old: taken,
 			change: func(q *v1alpha1.OffloadRequest) { q.Status.JobID = "123" }, deny: "writes its status"},
 		{name: "the executor of another namespace writes the status", user: otherExec, op: admission.Update, sub: "status", old: taken,
+			change: func(q *v1alpha1.OffloadRequest) { q.Status.JobID = "123" }, deny: "writes its status"},
+		{name: "the executor of another site writes the status", user: otherSite, op: admission.Update, sub: "status", old: taken,
+			change: func(q *v1alpha1.OffloadRequest) { q.Status.JobID = "123" }, deny: "writes its status"},
+		{name: "an executor without a site writes the status", user: shared, op: admission.Update, sub: "status", old: taken,
 			change: func(q *v1alpha1.OffloadRequest) { q.Status.JobID = "123" }, deny: "writes its status"},
 		{name: "a tenant changes the account", user: tenant, op: admission.Update, old: taken,
 			change: func(q *v1alpha1.OffloadRequest) { q.Spec.Account = "proj99" }, deny: "changes an OffloadRequest's spec"},

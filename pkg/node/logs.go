@@ -24,12 +24,9 @@ import (
 	"github.com/interlink-hq/kueue-offload/pkg/executorapi"
 )
 
-// Defaults of the OffloadConfig's executorService and executorPort, which the
+// defaultExecutorPort is the OffloadConfig's default executorPort, which the
 // API server sets.
-const (
-	defaultExecutorService = "kueue-offload-executor"
-	defaultExecutorPort    = 8000
-)
+const defaultExecutorPort = 8000
 
 // Provider answers the kubelet API of the virtual nodes from the cache and the
 // executors.
@@ -128,10 +125,7 @@ func (p *Provider) baseURL(cfg *v1alpha1.OffloadConfig, namespace string) string
 	if p.executorURL != nil {
 		return p.executorURL(cfg, namespace)
 	}
-	svc, port := cfg.Spec.ExecutorService, cfg.Spec.ExecutorPort
-	if svc == "" {
-		svc = defaultExecutorService
-	}
+	svc, port := cfg.ExecutorServiceName(), cfg.Spec.ExecutorPort
 	if port == 0 {
 		port = defaultExecutorPort
 	}

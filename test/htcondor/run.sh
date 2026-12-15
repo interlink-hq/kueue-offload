@@ -52,7 +52,7 @@ until_ok() {
 	done
 }
 
-pool() { kubectl -n "$NS" exec deploy/kueue-offload-executor -c plugin -- "$@"; }
+pool() { kubectl -n "$NS" exec deploy/kueue-offload-executor-hpc-a -c plugin -- "$@"; }
 job_cond() { kubectl -n "$NS" get job "$1" -o jsonpath="{.status.conditions[?(@.type==\"$2\")].$3}"; }
 job_ended() { [ "$(job_cond "$1" Complete status)" = True ] || [ "$(job_cond "$1" Failed status)" = True ]; }
 workload_of() {
@@ -81,7 +81,7 @@ diagnostics() {
 	kubectl get events -A --sort-by=.lastTimestamp >"$d/events.txt" 2>&1 || true
 	kubectl -n kueue-offload logs deploy/kueue-offload >"$d/controller.log" 2>&1 || true
 	for c in executor interlink plugin; do
-		kubectl -n "$NS" logs deploy/kueue-offload-executor -c "$c" >"$d/$c.log" 2>&1 || true
+		kubectl -n "$NS" logs deploy/kueue-offload-executor-hpc-a -c "$c" >"$d/$c.log" 2>&1 || true
 	done
 	pool condor_q -allusers -nobatch >"$d/condor_q.txt" 2>&1 || true
 	pool condor_history -limit 50 >"$d/condor_history.txt" 2>&1 || true
@@ -126,8 +126,8 @@ setup() {
 	until_ok 60 kubectl apply --server-side -f "$HERE/tenant.yaml"
 	kubectl -n kueue-offload rollout status deploy/kueue-offload --timeout=180s >&2
 	# The executor is ready once the plugin answers its ping through the API server.
-	kubectl -n "$NS" rollout status deploy/kueue-offload-executor --timeout=600s >&2
-	until_ok 300 sh -c "kubectl -n $NS exec deploy/kueue-offload-executor -c plugin -- condor_status -af Name | grep -q ."
+	kubectl -n "$NS" rollout status deploy/kueue-offload-executor-hpc-a --timeout=600s >&2
+	until_ok 300 sh -c "kubectl -n $NS exec deploy/kueue-offload-executor-hpc-a -c plugin -- condor_status -af Name | grep -q ."
 	until_ok 120 sh -c "kubectl get clusterqueue hpc-a-proj42 -o jsonpath='{.status.conditions[?(@.type==\"Active\")].status}' | grep -qx True"
 	log "pool slots: $(pool condor_status -af Name | tr '\n' ' ')"
 }

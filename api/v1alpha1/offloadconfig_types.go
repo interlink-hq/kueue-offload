@@ -23,8 +23,11 @@ type OffloadConfigSpec struct {
 
 	// executorService is the name of the executor Service in every tenant
 	// namespace, which the offload controller's virtual node reads job logs
-	// from. The membership controller passes it to the executor template.
-	// +kubebuilder:default=kueue-offload-executor
+	// from. The membership controller passes it to the executor template, which
+	// names the executor's ServiceAccount after it too. Default:
+	// kueue-offload-executor-<worker>, with the worker of workers, the only
+	// ServiceAccount the admission policy lets write the status of that site's
+	// OffloadRequests.
 	// +optional
 	ExecutorService string `json:"executorService,omitempty"`
 
@@ -286,6 +289,18 @@ type OffloadConfigList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []OffloadConfig `json:"items"`
+}
+
+// ExecutorServicePrefix followed by the worker's name is the default
+// executorService.
+const ExecutorServicePrefix = "kueue-offload-executor-"
+
+// ExecutorServiceName is spec.executorService, or its default.
+func (c *OffloadConfig) ExecutorServiceName() string {
+	if c.Spec.ExecutorService != "" || len(c.Spec.Workers) == 0 {
+		return c.Spec.ExecutorService
+	}
+	return ExecutorServicePrefix + c.Spec.Workers[0]
 }
 
 func init() {
