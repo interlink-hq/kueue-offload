@@ -6,6 +6,8 @@ and as whom, and no cluster-scoped component holds a user's credential. Each sit
 node, run inside the offload controller, on which the Workload's pods show the job:
 `kubectl get pods` and `kubectl logs` work as on any cluster.
 
+![Your workload goes to Kueue as usual; kueue-offload sends it through interLink to the HPC site's batch system, and status and logs come back to Kubernetes](docs/images/overview.png)
+
 The executor drives an interLink plugin through a stock interLink API server, with the calls a
 virtual kubelet makes, so any batch system reachable through an interLink plugin can be a backend
 ([#1](https://github.com/interlink-hq/kueue-offload/issues/1)). Slurm is the first.
@@ -19,41 +21,6 @@ virtual kubelet makes, so any batch system reachable through an interLink plugin
   sites without a Kubernetes API, and the path upstream.
 
 ## Components
-
-```mermaid
-flowchart LR
-  subgraph cluster ["Kubernetes cluster"]
-    owner["Job, JobSet, TrainJob,<br/>RayJob, RayCluster or pods"]
-    kueue["Kueue<br/>queues, quota, admission"]
-    subgraph ko ["kueue-offload"]
-      ctrl["offload controller<br/>admission check and<br/>virtual node per site"]
-      member["membership controller<br/>one per site"]
-      exec["executor<br/>one per user namespace"]
-    end
-    subgraph il ["interLink, stock images,<br/>in the executor's pod"]
-      api["interLink API server"]
-      plugin["interLink plugin"]
-    end
-    pods["the Workload's pods<br/>on the site's virtual node"]
-  end
-  subgraph site ["HPC site"]
-    batch["batch system<br/>such as Slurm"]
-    nodes["compute nodes"]
-  end
-  owner -- "Workload" --> kueue
-  kueue -- "admission check" --> ctrl
-  ctrl -- "Ready once the job runs" --> kueue
-  ctrl -- "OffloadRequest" --> exec
-  exec -- "interLink API" --> api
-  api --> plugin
-  plugin -- "submit, poll, cancel<br/>with the user's key" --> batch
-  batch --> nodes
-  kueue -- "admits" --> owner
-  owner -- "creates" --> pods
-  ctrl -- "binds, shows the job's state,<br/>serves its logs" --> pods
-  member -. "ClusterQueues, LocalQueues" .-> kueue
-  member -. "renders" .-> exec
-```
 
 | Component | Where | What it does |
 | --- | --- | --- |
