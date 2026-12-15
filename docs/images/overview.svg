@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="440" viewBox="0 0 1400 440" font-family="Open Sans, Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="1720" height="400" viewBox="0 0 1720 400" font-family="Open Sans, Helvetica, Arial, sans-serif">
   <!-- Source of overview.png: edit here, then export the PNG at 2x. -->
   <defs>
     <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
@@ -10,99 +10,74 @@
     <marker id="arrow-back" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#94a3b8"/>
     </marker>
+    <clipPath id="c1"><rect x="50" y="100" width="250" height="150" rx="18"/></clipPath>
+    <clipPath id="c2"><rect x="380" y="100" width="250" height="150" rx="18"/></clipPath>
+    <clipPath id="c3"><rect x="710" y="100" width="250" height="150" rx="18"/></clipPath>
+    <clipPath id="c4"><rect x="1040" y="100" width="250" height="150" rx="18"/></clipPath>
+    <clipPath id="c5"><rect x="1420" y="100" width="250" height="150" rx="18"/></clipPath>
   </defs>
 
-  <rect width="1400" height="440" fill="#ffffff"/>
+  <rect width="1720" height="400" fill="#ffffff"/>
 
   <!-- zones -->
-  <rect x="20" y="20" width="1030" height="400" rx="24" fill="#eef4ff" stroke="#c7d7fe" stroke-width="2"/>
-  <text x="48" y="60" font-size="20" font-weight="700" fill="#334155">Kubernetes cluster</text>
-  <rect x="1080" y="20" width="300" height="400" rx="24" fill="#fff4ea" stroke="#fed7aa" stroke-width="2"/>
-  <text x="1108" y="60" font-size="20" font-weight="700" fill="#334155">HPC site</text>
+  <rect x="20" y="20" width="1300" height="360" rx="24" fill="#eef4ff" stroke="#c7d7fe" stroke-width="2"/>
+  <text x="48" y="64" font-size="24" font-weight="700" fill="#334155">Kubernetes cluster</text>
+  <rect x="1340" y="20" width="360" height="360" rx="24" fill="#fff4ea" stroke="#fed7aa" stroke-width="2"/>
+  <text x="1368" y="64" font-size="24" font-weight="700" fill="#334155">HPC site</text>
 
-  <!-- cards -->
+  <!-- cards, each with a colored top band -->
   <g filter="url(#shadow)">
-    <rect x="50" y="100" width="190" height="190" rx="18" fill="#ffffff"/>
-    <rect x="310" y="100" width="190" height="190" rx="18" fill="#ffffff"/>
-    <rect x="570" y="100" width="190" height="190" rx="18" fill="#ffffff" stroke="#2563eb" stroke-width="3"/>
-    <rect x="830" y="100" width="190" height="190" rx="18" fill="#ffffff"/>
-    <rect x="1135" y="100" width="190" height="190" rx="18" fill="#ffffff"/>
+    <rect x="50" y="100" width="250" height="150" rx="18" fill="#ffffff"/>
+    <rect x="380" y="100" width="250" height="150" rx="18" fill="#ffffff"/>
+    <rect x="710" y="100" width="250" height="150" rx="18" fill="#ffffff"/>
+    <rect x="1040" y="100" width="250" height="150" rx="18" fill="#ffffff"/>
+    <rect x="1420" y="100" width="250" height="150" rx="18" fill="#ffffff"/>
   </g>
-
-  <!-- icons -->
-  <circle cx="145" cy="152" r="30" fill="#8b5cf6"/>
-  <g fill="#ffffff">
-    <rect x="130" y="149" width="13" height="13" rx="2"/>
-    <rect x="147" y="149" width="13" height="13" rx="2"/>
-    <rect x="138.5" y="133" width="13" height="13" rx="2"/>
-  </g>
-
-  <circle cx="405" cy="152" r="30" fill="#0ea5e9"/>
-  <g fill="#ffffff">
-    <rect x="391" y="138" width="28" height="6" rx="3"/>
-    <rect x="391" y="149" width="21" height="6" rx="3"/>
-    <rect x="391" y="160" width="14" height="6" rx="3"/>
-  </g>
-
-  <circle cx="665" cy="152" r="30" fill="#2563eb"/>
-  <path d="M650,153 L680,139 L670,167 L665,156 Z" fill="#ffffff"/>
-
-  <circle cx="925" cy="152" r="30" fill="#10b981"/>
-  <g fill="none" stroke="#ffffff" stroke-width="4">
-    <rect x="906" y="146" width="22" height="13" rx="6.5" transform="rotate(-30 917 152.5)"/>
-    <rect x="922" y="146" width="22" height="13" rx="6.5" transform="rotate(-30 933 152.5)"/>
-  </g>
-
-  <circle cx="1230" cy="152" r="30" fill="#f97316"/>
-  <g fill="#ffffff">
-    <rect x="1215" y="137" width="30" height="8" rx="2"/>
-    <rect x="1215" y="148" width="30" height="8" rx="2"/>
-    <rect x="1215" y="159" width="30" height="8" rx="2"/>
-  </g>
-  <g fill="#f97316">
-    <circle cx="1220" cy="141" r="1.6"/>
-    <circle cx="1220" cy="152" r="1.6"/>
-    <circle cx="1220" cy="163" r="1.6"/>
-  </g>
+  <rect x="50" y="100" width="250" height="10" fill="#8b5cf6" clip-path="url(#c1)"/>
+  <rect x="380" y="100" width="250" height="10" fill="#0ea5e9" clip-path="url(#c2)"/>
+  <rect x="710" y="100" width="250" height="10" fill="#2563eb" clip-path="url(#c3)"/>
+  <rect x="1040" y="100" width="250" height="10" fill="#10b981" clip-path="url(#c4)"/>
+  <rect x="1420" y="100" width="250" height="10" fill="#f97316" clip-path="url(#c5)"/>
+  <rect x="710" y="100" width="250" height="150" rx="18" fill="none" stroke="#2563eb" stroke-width="3"/>
 
   <!-- card text -->
-  <g text-anchor="middle" fill="#1e293b">
-    <text x="145" y="218" font-size="20" font-weight="700">Your workload</text>
-    <text x="405" y="218" font-size="20" font-weight="700">Kueue</text>
-    <text x="665" y="218" font-size="20" font-weight="700" fill="#1d4ed8">kueue-offload</text>
-    <text x="925" y="218" font-size="20" font-weight="700">interLink</text>
-    <text x="1230" y="218" font-size="20" font-weight="700">Batch system</text>
+  <g text-anchor="middle" font-size="26" font-weight="700" fill="#1e293b">
+    <text x="175" y="162">Your workload</text>
+    <text x="505" y="162">Kueue</text>
+    <text x="835" y="162" fill="#1d4ed8">kueue-offload</text>
+    <text x="1165" y="162">interLink</text>
+    <text x="1545" y="162">Batch system</text>
   </g>
-  <g text-anchor="middle" font-size="15" fill="#64748b">
-    <text x="145" y="246">Job, JobSet,</text>
-    <text x="145" y="266">RayJob, TrainJob</text>
-    <text x="405" y="246">queues and quota,</text>
-    <text x="405" y="266">as usual</text>
-    <text x="665" y="246">sends jobs to the site,</text>
-    <text x="665" y="266">tracks them to the end</text>
-    <text x="925" y="246">API server and plugin,</text>
-    <text x="925" y="266">talk to the site</text>
-    <text x="1230" y="246">Slurm or HTCondor,</text>
-    <text x="1230" y="266">runs the job</text>
+  <g text-anchor="middle" font-size="19" fill="#64748b">
+    <text x="175" y="198">Job, JobSet,</text>
+    <text x="175" y="224">RayJob, TrainJob</text>
+    <text x="505" y="198">queues and quota,</text>
+    <text x="505" y="224">as usual</text>
+    <text x="835" y="198">sends jobs to the site,</text>
+    <text x="835" y="224">tracks them to the end</text>
+    <text x="1165" y="198">API server and plugin,</text>
+    <text x="1165" y="224">talk to the site</text>
+    <text x="1545" y="198">Slurm or HTCondor,</text>
+    <text x="1545" y="224">runs the job</text>
   </g>
 
   <!-- flow -->
   <g stroke="#64748b" stroke-width="2.5" fill="none" marker-end="url(#arrow)">
-    <path d="M244,195 L304,195"/>
-    <path d="M504,195 L564,195"/>
-    <path d="M764,195 L824,195"/>
-    <path d="M1024,195 L1129,195"/>
+    <path d="M304,175 L374,175"/>
+    <path d="M634,175 L704,175"/>
+    <path d="M964,175 L1034,175"/>
+    <path d="M1294,175 L1414,175"/>
   </g>
-  <g text-anchor="middle" font-size="14" font-weight="600" fill="#475569">
-    <text x="275" y="184">queue</text>
-    <text x="535" y="184">check</text>
-    <text x="795" y="184">offload</text>
-    <text x="1107" y="184">submit</text>
+  <g text-anchor="middle" font-size="17" font-weight="600" fill="#475569">
+    <text x="339" y="162">queue</text>
+    <text x="669" y="162">check</text>
+    <text x="999" y="162">offload</text>
+    <text x="1380" y="162">submit</text>
   </g>
 
   <!-- back to Kubernetes -->
-  <path d="M1230,294 L1230,350 Q1230,362 1218,362 L157,362 Q145,362 145,350 L145,298" fill="none" stroke="#94a3b8" stroke-width="2.5" stroke-dasharray="8 6" marker-end="url(#arrow-back)"/>
-  <text x="640" y="398" text-anchor="middle" font-size="16" fill="#475569">Status and logs come back to Kubernetes:
-    <tspan font-family="DejaVu Sans Mono, Menlo, monospace" font-size="15" fill="#1e293b">kubectl get</tspan> and
-    <tspan font-family="DejaVu Sans Mono, Menlo, monospace" font-size="15" fill="#1e293b">kubectl logs</tspan> work as usual</text>
+  <path d="M1545,254 L1545,293 Q1545,305 1533,305 L187,305 Q175,305 175,293 L175,258" fill="none" stroke="#94a3b8" stroke-width="2.5" stroke-dasharray="8 6" marker-end="url(#arrow-back)"/>
+  <text x="655" y="350" text-anchor="middle" font-size="20" fill="#475569">Status and logs come back to Kubernetes:
+    <tspan font-family="DejaVu Sans Mono, Menlo, monospace" font-size="19" fill="#1e293b">kubectl get</tspan> and
+    <tspan font-family="DejaVu Sans Mono, Menlo, monospace" font-size="19" fill="#1e293b">kubectl logs</tspan> work as usual</text>
 </svg>
