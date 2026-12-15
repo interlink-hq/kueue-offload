@@ -20,6 +20,41 @@ virtual kubelet makes, so any batch system reachable through an interLink plugin
 
 ## Components
 
+```mermaid
+flowchart LR
+  subgraph cluster ["Kubernetes cluster"]
+    owner["Job, JobSet, TrainJob,<br/>RayJob, RayCluster or pods"]
+    kueue["Kueue<br/>queues, quota, admission"]
+    subgraph ko ["kueue-offload"]
+      ctrl["offload controller<br/>admission check and<br/>virtual node per site"]
+      member["membership controller<br/>one per site"]
+      exec["executor<br/>one per user namespace"]
+    end
+    subgraph il ["interLink, stock images,<br/>in the executor's pod"]
+      api["interLink API server"]
+      plugin["interLink plugin"]
+    end
+    pods["the Workload's pods<br/>on the site's virtual node"]
+  end
+  subgraph site ["HPC site"]
+    batch["batch system<br/>such as Slurm"]
+    nodes["compute nodes"]
+  end
+  owner -- "Workload" --> kueue
+  kueue -- "admission check" --> ctrl
+  ctrl -- "Ready once the job runs" --> kueue
+  ctrl -- "OffloadRequest" --> exec
+  exec -- "interLink API" --> api
+  api --> plugin
+  plugin -- "submit, poll, cancel<br/>with the user's key" --> batch
+  batch --> nodes
+  kueue -- "admits" --> owner
+  owner -- "creates" --> pods
+  ctrl -- "binds, shows the job's state,<br/>serves its logs" --> pods
+  member -. "ClusterQueues, LocalQueues" .-> kueue
+  member -. "renders" .-> exec
+```
+
 | Component | Where | What it does |
 | --- | --- | --- |
 | offload controller (`cmd/offload-controller`) | one Deployment for every site, namespace `kueue-offload` | Kueue admission check controller (`controllerName: interlink.eu/offload`), each check with its own `OffloadConfig`: hands a Workload whose quota is reserved to the user's executor as an `OffloadRequest` per attempt, keeps the check `Pending` with the batch system's state in its message while the job waits, and sets it `Ready` once the job started, so that Kueue admits the Workload and the owner (Job, JobSet, TrainJob, RayJob, RayCluster or pods) makes its pods. Runs one virtual node per site, `<OffloadConfig>-vk`, whose kubelet version is the kueue-offload release: binds those pods to it, shows on each the state of the member it stands for, so that owners end from their pods, and serves their logs from the executor (kubelet API on port 10250). Refuses a wall time above the flavor's queue limit. Keeps each site's `OffloadWorker` `Active` from its login endpoint. Holds no Secret and creates no pod |

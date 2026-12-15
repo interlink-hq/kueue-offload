@@ -26,6 +26,67 @@ data ([Executor health](#executor-health)). The executor speaks only the interLi
 virtual kubelet speaks, so the plugin behind the API server is any interLink plugin
 ([backends.md](backends.md)).
 
+How the components work together, for a site `hpc-a`:
+
+```mermaid
+flowchart TB
+  subgraph cfg ["site configuration, written by the admin"]
+    sitecfg["OffloadConfig, OffloadWorker,<br/>AdmissionCheck"]
+    members["executor template, associations,<br/>IdentityMaps, ProjectQuotas"]
+  end
+  subgraph kueue ["Kueue"]
+    cq["Cohorts and ClusterQueues<br/>with the site's admission check"]
+    wl["Workload"]
+  end
+  subgraph nsm ["namespace kueue-offload-membership"]
+    mem["membership controller, one per site<br/>pkg/membership"]
+  end
+  subgraph ctrl ["offload controller, namespace kueue-offload"]
+    check["admission check<br/>pkg/offload"]
+    bind["pod binding"]
+    vk["virtual node hpc-a-vk<br/>pkg/node, kubelet API"]
+  end
+  subgraph nst ["tenant namespace"]
+    owner["Job, JobSet, TrainJob, ..."]
+    pods["pods, one per member"]
+    req["OffloadRequest<br/>spec by the controller,<br/>status by the executor"]
+    subgraph epod ["executor pod"]
+      exec["executor<br/>pkg/executor, pkg/shadow"]
+      api["interLink API server"]
+      plugin["interLink plugin"]
+    end
+    shadow["shadow pod, SSH tunnel"]
+    stage["stage Jobs"]
+  end
+  subgraph site ["HPC site"]
+    batch["batch system"]
+    cn["compute nodes"]
+  end
+
+  sitecfg --> mem
+  members --> mem
+  sitecfg --> check
+  mem -- "creates" --> cq
+  mem -- "LocalQueues, namespace labels,<br/>executor from the template" --> nst
+  owner -- "Workload" --> wl
+  wl -- "quota reserved" --> check
+  check -- "Pending, then Ready<br/>once the job runs" --> wl
+  wl -- "admitted" --> owner
+  owner -- "creates" --> pods
+  check -- "creates" --> req
+  req <-- "watches, reports" --> exec
+  bind -- "binds" --> pods
+  vk -- "status, kubectl logs" --> pods
+  vk -- "GET /getLogs" --> exec
+  exec -- "/create /status<br/>/getLogs /delete" --> api
+  api --> plugin
+  plugin -- "user's key" --> batch
+  batch --> cn
+  exec --> shadow
+  shadow -- "SSH" --> cn
+  exec -- "inputs, outputs" --> stage
+```
+
 ## Admission check
 
 The offload controller serves every AdmissionCheck with `controllerName: interlink.eu/offload`
