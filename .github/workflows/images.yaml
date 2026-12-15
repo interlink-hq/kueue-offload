@@ -4,7 +4,9 @@ name: images
 # :sha-<commit>. A release tag X.Y.Z publishes :X.Y.Z and moves :latest to it, so the :latest that
 # config/manager names is the newest release; a prerelease tag (X.Y.Z-suffix) publishes only :<tag>.
 # A pull request builds the image without pushing it. The image's version, which the nodes report
-# as their kubelet version, is git describe, as in the Makefile.
+# as their kubelet version, is git describe, as in the Makefile. A tag also publishes the chart,
+# oci://ghcr.io/<owner>/kueue-offload/charts/kueue-offload:<tag>, with version and appVersion the
+# tag, once its image is pushed.
 on:
   push:
     branches: [main]
@@ -54,3 +56,22 @@ jobs:
           push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+
+  chart:
+    if: github.ref_type == 'tag'
+    needs: image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v4.1.1
+      - env:
+          TAG: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+          ACTOR: ${{ github.actor }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          helm package charts/kueue-offload --version "$TAG" --app-version "$TAG" -d dist
+          echo "$TOKEN" | helm registry login ghcr.io --username "$ACTOR" --password-stdin
+          helm push "dist/kueue-offload-$TAG.tgz" "oci://ghcr.io/$REPOSITORY/charts"

@@ -1,0 +1,16 @@
+{{- if .Values.cluster.enabled }}
+{{- /* The offload controller's RBAC, then the roles every site's membership controller and executors bind. */}}
+{{- range list "rbac/service_account.yaml" "rbac/role.yaml" "rbac/role_binding.yaml" "rbac/membership/role.yaml" "rbac/executor/role.yaml" }}
+{{ include "kueue-offload.fileObjects" (dict "root" $ "path" (printf "files/%s" .)) }}
+{{- end }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kueue-offload-membership
+  labels:
+    {{- include "kueue-offload.labels" . | nindent 4 }}
+  # The site releases live here: uninstalling the cluster release must not remove them.
+  annotations:
+    helm.sh/resource-policy: keep
+{{- end }}

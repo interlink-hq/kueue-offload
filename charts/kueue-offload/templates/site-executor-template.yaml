@@ -1,0 +1,44 @@
+{{- range $name, $site := .Values.sites }}
+{{- $s := include "kueue-offload.site" (dict "root" $ "name" $name "site" $site) | fromYaml }}
+{{- $t := $s.tenant }}
+{{- /* The images, for templates that read them with file, then files as they are, then parts. */}}
+{{- $data := dict "plugin-image" $t.plugin.image "interlink-image" $t.interlink.image }}
+{{- $reserved := list "template.yaml" "offboard.yaml" "plugin-image" "interlink-image" }}
+{{- range $key, $content := $t.files }}
+{{- if has $key $reserved }}
+{{- fail (printf "sites.%s.tenant.files.%s: the chart writes that key" $name $key) }}
+{{- end }}
+{{- $_ := set $data $key $content }}
+{{- end }}
+{{- $parts := list }}
+{{- range $key, $content := $t.parts }}
+{{- $part := ternary $key (printf "%s.tpl.yaml" $key) (hasSuffix ".tpl.yaml" $key) }}
+{{- if hasKey $data $part }}
+{{- fail (printf "sites.%s.tenant.parts.%s: key %s is taken" $name $key $part) }}
+{{- end }}
+{{- $_ := set $data $part $content }}
+{{- $parts = append $parts $part }}
+{{- end }}
+{{- with $t.offboard }}
+{{- $_ := set $data "offboard.yaml" . }}
+{{- end }}
+{{- if $t.template }}
+{{- $_ := set $data "template.yaml" $t.template }}
+{{- else }}
+{{- /* No trailing blanks, so that toYaml writes the skeleton as a literal block. */}}
+{{- $skeleton := include "kueue-offload.executorTemplate" (dict "root" $ "name" $name "site" $s "parts" $parts) | trim }}
+{{- $_ := set $data "template.yaml" (printf "%s\n" (regexReplaceAll "(?m)[ \t]+$" $skeleton "")) }}
+{{- end }}
+---
+# The executor objects of one tenant namespace, a Go text/template the membership controller
+# executes once per namespace.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-executor-template
+  namespace: kueue-offload-membership
+  labels:
+    {{- include "kueue-offload.siteLabels" (dict "root" $ "name" $name) | nindent 4 }}
+data:
+  {{- toYaml $data | nindent 2 }}
+{{- end }}

@@ -1,0 +1,3 @@
+# The cluster release.
+cluster:
+  enabled: true

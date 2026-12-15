@@ -1,0 +1,69 @@
+{{- if .Values.cluster.enabled }}
+{{- $c := .Values.cluster.controller }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kueue-offload
+  namespace: kueue-offload
+  labels:
+    app: kueue-offload
+    {{- include "kueue-offload.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kueue-offload
+  template:
+    metadata:
+      labels:
+        app: kueue-offload
+    spec:
+      serviceAccountName: kueue-offload
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with $c.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.tolerations }}
+      tolerations:
+      {{- toYaml . | nindent 6 }}
+      {{- end }}
+      containers:
+      - name: offload-controller
+        image: {{ include "kueue-offload.image" . }}
+        command: [/offload-controller]
+        args:
+        - --namespace=kueue-offload
+        - --metrics-bind-address=:8080
+        - --health-probe-bind-address=:8081
+        - --leader-elect
+        {{- with $c.extraArgs }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        env:
+        # The virtual nodes' InternalIP, which the API server dials for kubectl logs, and the
+        # IP address of their kubelet serving certificate
+        - name: POD_IP
+          valueFrom:
+            fieldRef: {fieldPath: status.podIP}
+        ports:
+        - {name: metrics, containerPort: 8080}
+        - {name: probes, containerPort: 8081}
+        - {name: kubelet, containerPort: 10250}
+        livenessProbe:
+          httpGet: {path: /healthz, port: probes}
+        readinessProbe:
+          httpGet: {path: /readyz, port: probes}
+        {{- with $c.resources }}
+        resources:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+{{- end }}

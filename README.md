@@ -82,6 +82,11 @@ kubectl apply --server-side -k config/default     # CRDs, RBAC, who may write an
 kubectl apply --server-side -k config/membership  # its namespace and RBAC, the executors' ClusterRole
 ```
 
+The Helm chart [`charts/kueue-offload`](charts/kueue-offload) deploys the same thing plus each
+site: one release for the cluster and one per site, and with Argo CD one Application for the
+cluster and an ApplicationSet for the sites. A release tag `X.Y.Z` publishes it as
+`oci://ghcr.io/interlink-hq/kueue-offload/charts/kueue-offload` version `X.Y.Z`.
+
 Every push to `main` publishes the image `ghcr.io/interlink-hq/kueue-offload` (amd64 and arm64) as
 `:main` and `:sha-<commit>`. A release tag `X.Y.Z` publishes `:X.Y.Z` and moves `:latest` to it; a
 prerelease tag (`X.Y.Z-<suffix>`) publishes only `:<tag>`. `config/manager` names

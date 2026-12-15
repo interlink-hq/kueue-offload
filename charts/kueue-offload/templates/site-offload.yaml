@@ -1,0 +1,139 @@
+{{- range $name, $site := .Values.sites }}
+{{- $s := include "kueue-offload.site" (dict "root" $ "name" $name "site" $site) | fromYaml }}
+{{- $labels := include "kueue-offload.siteLabels" (dict "root" $ "name" $name) }}
+{{- $associations := $s.associations.configMap | default (printf "%s-associations" $name) }}
+---
+apiVersion: interlink.eu/v1alpha1
+kind: OffloadWorker
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  loginEndpoint: {{ required (printf "sites.%s.loginEndpoint is required" $name) $s.loginEndpoint | quote }}
+---
+# Owns the site's virtual node and, through it, the pods bound there: kept when the release goes.
+apiVersion: interlink.eu/v1alpha1
+kind: OffloadConfig
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- $labels | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  workers: [{{ $name }}]
+  executorService: kueue-offload-executor-{{ $name }}
+  executorPort: {{ int $s.executorPort }}
+  pollInterval: {{ $s.pollInterval }}
+  executorLostTimeout: {{ $s.executorLostTimeout }}
+  {{- with $s.maxQueueTime }}
+  maxQueueTime: {{ . }}
+  {{- end }}
+  {{- with $s.nodeLabels }}
+  nodeLabels:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with $s.retryStrategy }}
+  retryStrategy:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with $s.flavors }}
+  flavors:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  membership:
+    slurmCluster: {{ required (printf "sites.%s.slurmCluster is required" $name) $s.slurmCluster | quote }}
+    associations: {namespace: kueue-offload-membership, name: {{ $associations }}, key: associations}
+    executorTemplate: {namespace: kueue-offload-membership, name: {{ $name }}-executor-template, key: template.yaml}
+    {{- if $s.tenant.offboard }}
+    offboardTemplate: {namespace: kueue-offload-membership, name: {{ $name }}-executor-template, key: offboard.yaml}
+    {{- end }}
+    executorImage: {{ include "kueue-offload.image" $ }}
+    syncInterval: {{ $s.syncInterval }}
+    {{- with $s.namespaceLabels }}
+    namespaceLabels:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    {{- with $s.cohort }}
+    cohort: {{ . }}
+    {{- end }}
+    {{- if $s.admissionFairSharing }}
+    admissionFairSharing: true
+    {{- end }}
+    {{- with $s.defaultProjectQuota }}
+    defaultProjectQuota:
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    {{- with $s.queues }}
+    queues:
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: AdmissionCheck
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  controllerName: interlink.eu/offload
+  parameters: {apiGroup: interlink.eu, kind: OffloadConfig, name: {{ $name }}}
+{{- range $flavor, $_ := $s.flavors }}
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ResourceFlavor
+metadata:
+  name: {{ $flavor }}
+  labels:
+    {{- $labels | nindent 4 }}
+{{- end }}
+{{- with $s.identities }}
+---
+apiVersion: interlink.eu/v1alpha1
+kind: IdentityMap
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  entries:
+  {{- range . }}
+  - {{ merge (dict "site" $name) . | toYaml | nindent 4 | trim }}
+  {{- end }}
+{{- end }}
+{{- range $account, $groups := $s.projectQuotas }}
+{{- $pq := printf "%s-%s" $name $account }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" $pq) }}
+{{- fail (printf "sites.%s.projectQuotas: account %q gives the ProjectQuota name %q, which is not a Kubernetes name (the CRD requires <site>-<account>)" $name $account $pq) }}
+{{- end }}
+---
+apiVersion: interlink.eu/v1alpha1
+kind: ProjectQuota
+metadata:
+  name: {{ $pq }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  site: {{ $name }}
+  account: {{ $account | quote }}
+  {{- with $groups }}
+  resourceGroups:
+  {{- toYaml . | nindent 2 }}
+  {{- end }}
+{{- end }}
+---
+# The membership controller reads key associations. Without rows in values the chart leaves
+# the key to the sync job that patches it by name, so an upgrade or a sync never overwrites it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $associations }}
+  namespace: kueue-offload-membership
+  labels:
+    {{- $labels | nindent 4 }}
+{{- with $s.associations.rows }}
+data:
+  {{- toYaml (dict "associations" .) | nindent 2 }}
+{{- end }}
+{{- end }}

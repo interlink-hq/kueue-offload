@@ -1,0 +1,49 @@
+# An HTCondor site, as test/htcondor runs it: the plugin's image holds a mini pool and the plugin,
+# the shadow has no login host, the API server keeps the job files, and the OffloadWorker probes
+# the executor's Service of the one tenant namespace, team-b.
+image:
+  repository: kueue-offload-e2e/kueue-offload
+  tag: dev
+sites:
+  hpc-b:
+    loginEndpoint: kueue-offload-executor-hpc-b.team-b.svc:8000
+    slurmCluster: hpc-b
+    pollInterval: 5s
+    retryStrategy: {backoffLimitCount: 3, backoffBaseSeconds: 60, backoffMaxSeconds: 600}
+    flavors:
+      hpc-b-prod:
+        annotations:
+          htcondor-job.vk.io/submit-lines: |
+            accounting_group = group_{{.Account}}
+            +MaxWallTimeMins = {{or .MaxExecMinutes 60}}
+    projectQuotas:
+      proj42:
+      - coveredResources: [cpu, memory]
+        flavors:
+        - name: hpc-b-prod
+          resources:
+          - {name: cpu, nominalQuota: 16}
+          - {name: memory, nominalQuota: 16Gi}
+    identities:
+    - {kubernetesUser: alice, namespace: team-b, hpcUser: alice}
+    associations:
+      rows: |
+        hpc-b|proj42|alice
+    tenant:
+      executor:
+        Executor:
+          PollInterval: 5s
+        # No LoginHost: the pool's execute nodes cannot be reached over SSH, so jobs that expose
+        # ports or tunnel back are refused.
+        Shadow:
+          Enabled: true
+      interlink:
+        image: kueue-offload-e2e/interlink:dev
+        config:
+          DataRootFolder: /tmp/interlink/
+      # The plugin's image runs the pool and the plugin, as in its own CI. Apptainer inside it
+      # needs a privileged container.
+      plugin:
+        image: kueue-offload-e2e/htcondor-plugin:dev
+        command: [/bin/sh, -c, "/start.sh & exec python3 handles.py --port 4000"]
+        privileged: true

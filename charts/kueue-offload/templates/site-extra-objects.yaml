@@ -1,0 +1,7 @@
+{{- range $name, $site := .Values.sites }}
+{{- $s := include "kueue-offload.site" (dict "root" $ "name" $name "site" $site) | fromYaml }}
+{{- range $s.extraObjects }}
+---
+{{ toYaml . }}
+{{- end }}
+{{- end }}
