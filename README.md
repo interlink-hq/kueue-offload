@@ -6,6 +6,8 @@ and as whom, and no cluster-scoped component holds a user's credential. Each sit
 node, run inside the offload controller, on which the Workload's pods show the job:
 `kubectl get pods` and `kubectl logs` work as on any cluster.
 
+![Your workload goes to Kueue as usual; kueue-offload sends it through interLink to the HPC site's batch system, and status and logs come back to Kubernetes](docs/images/overview.png)
+
 The executor drives an interLink plugin through a stock interLink API server, with the calls a
 virtual kubelet makes, so any batch system reachable through an interLink plugin can be a backend
 ([#1](https://github.com/interlink-hq/kueue-offload/issues/1)). Slurm is the first.
