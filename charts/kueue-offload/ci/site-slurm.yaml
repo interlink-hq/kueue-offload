@@ -94,6 +94,17 @@ sites:
             name: hpc-a-known-hosts
           data:
             known_hosts: {{ file "known_hosts" | toJson }}
+        poddefault: |
+          apiVersion: kubeflow.org/v1alpha1
+          kind: PodDefault
+          metadata:
+            name: offload-hpc-a
+          spec:
+            desc: Offload to hpc-a
+            selector:
+              matchLabels: {offload-hpc-a: "true"}
+            labels:
+              kueue.x-k8s.io/queue-name: {{ printf "hpc-a-%s" (index .Accounts 0) | quote }}
       offboard: |
         apiVersion: batch/v1
         kind: Job

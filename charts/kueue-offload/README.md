@@ -68,8 +68,10 @@ helm install kueue-offload-hpc-a charts/kueue-offload -n kueue-offload-membershi
 ```
 
 Uninstalling a site release keeps its OffloadConfig, which owns the site's virtual node and the
-pods bound there. Delete it once the site has no workload left. The site's ClusterQueues and tenant
-executors stay too: the membership controller of a removed site no longer runs.
+pods bound there, and the ClusterRole and binding `kueue-offload-node-<site>` with which the
+controller keeps that node. Delete them once the site has no workload left. The site's
+ClusterQueues and tenant executors stay too: the membership controller of a removed site no longer
+runs.
 
 The associations ConfigMap belongs to the chart. With `associations.rows` empty the chart leaves
 its key `associations` to a job that syncs it from the site and patches it by name, so neither
@@ -137,5 +139,8 @@ spec:
 ```
 
 The ApplicationSet evaluates `{{ }}` in its own template, so values with Go text stay in the
-value files, never in `valuesObject`. Argo CD treats `helm.sh/resource-policy: keep` on the CRDs
-and the OffloadConfigs as `Delete=false`.
+value files, never in `valuesObject`. The objects the chart keeps (the CRDs, the namespace
+`kueue-offload-membership`, each OffloadConfig and its node role) carry `helm.sh/resource-policy:
+keep`, which Argo CD reads as `Delete=false`, and `argocd.argoproj.io/sync-options: Prune=false`:
+deleting an Application or removing a site from its values leaves them, and Argo CD reports the
+prune as skipped.

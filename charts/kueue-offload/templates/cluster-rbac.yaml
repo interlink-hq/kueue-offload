@@ -12,5 +12,5 @@ metadata:
     {{- include "kueue-offload.labels" . | nindent 4 }}
   # The site releases live here: uninstalling the cluster release must not remove them.
   annotations:
-    helm.sh/resource-policy: keep
+    {{- include "kueue-offload.keep" . | nindent 4 }}
 {{- end }}

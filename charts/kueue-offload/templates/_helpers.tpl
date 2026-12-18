@@ -17,7 +17,16 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | 
 
 {{- define "kueue-offload.siteLabels" -}}
 {{ include "kueue-offload.labels" .root }}
-interlink.eu/site: {{ .name }}
+interlink.eu/site: {{ .name | quote }}
+{{- end }}
+
+{{/*
+Annotations of the objects that outlive their release, or their removal from values: Helm keeps
+them on uninstall, Argo CD reads keep as Delete=false and needs Prune=false not to prune them.
+*/}}
+{{- define "kueue-offload.keep" -}}
+helm.sh/resource-policy: keep
+argocd.argoproj.io/sync-options: Prune=false
 {{- end }}
 
 {{/*

@@ -70,13 +70,16 @@ subjects:
 ---
 # The offload controller writes the site's virtual node, and only it: ClusterRole kueue-offload
 # grants node create, get, list and watch, and leaves patch and delete of the node and patch of
-# its status to a role by name, which RBAC cannot give before the node exists.
+# its status to a role by name, which RBAC cannot give before the node exists. Kept with the
+# OffloadConfig, whose node the controller keeps running.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: kueue-offload-node-{{ $name }}
   labels:
     {{- $labels | nindent 4 }}
+  annotations:
+    {{- include "kueue-offload.keep" $ | nindent 4 }}
 rules:
 - apiGroups: [""]
   resources: [nodes]
@@ -93,6 +96,8 @@ metadata:
   name: kueue-offload-node-{{ $name }}
   labels:
     {{- $labels | nindent 4 }}
+  annotations:
+    {{- include "kueue-offload.keep" $ | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole

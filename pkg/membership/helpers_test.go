@@ -62,7 +62,7 @@ func testScheme(t *testing.T) *runtime.Scheme {
 
 // testMapper knows which kinds are cluster scoped, as discovery would. The
 // fake client's default mapper calls every kind namespaced.
-func testMapper(s *runtime.Scheme) meta.RESTMapper {
+func testMapper(s *runtime.Scheme) *meta.DefaultRESTMapper {
 	root := map[schema.GroupKind]bool{
 		{Kind: "Namespace"}: true, {Kind: "Node"}: true, {Kind: "PersistentVolume"}: true,
 		{Group: rbacv1.GroupName, Kind: "ClusterRole"}: true, {Group: rbacv1.GroupName, Kind: "ClusterRoleBinding"}: true,

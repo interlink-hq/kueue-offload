@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -41,7 +43,8 @@ func TestChartExecutorTemplates(t *testing.T) {
 	for _, f := range files {
 		configs, objs := chartRelease(t, f)
 		s := testScheme(t)
-		r := &Reconciler{Client: fake.NewClientBuilder().WithScheme(s).WithRESTMapper(testMapper(s)).WithObjects(objs...).Build(), Namespace: ownNS}
+		mapper := testMapper(s)
+		r := &Reconciler{Client: fake.NewClientBuilder().WithScheme(s).WithRESTMapper(mapper).WithObjects(objs...).Build(), Namespace: ownNS}
 		for _, sc := range configs {
 			st, err := resolveSite(sc)
 			if err != nil {
@@ -73,6 +76,7 @@ func TestChartExecutorTemplates(t *testing.T) {
 					}
 					rendered, err := renderObjects(tmpl, data)
 					if err == nil {
+						namespacedIfUnknown(mapper, rendered)
 						err = r.prepareObjects(rendered, st, data.Namespace)
 					}
 					if err != nil {
@@ -90,6 +94,7 @@ func TestChartExecutorTemplates(t *testing.T) {
 					}
 					rendered, err := renderOffboard(cm, st.offboard.Key, data)
 					if err == nil {
+						namespacedIfUnknown(mapper, rendered)
 						err = r.prepareObjects(rendered, st, data.Namespace)
 					}
 					if err != nil {
@@ -102,6 +107,19 @@ func TestChartExecutorTemplates(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Fatalf("no OffloadConfig in %s names a template", dir)
+	}
+}
+
+// namespacedIfUnknown maps the kinds of objs that the test scheme lacks, such
+// as the kubeflow.org PodDefaults a site's parts may render, as namespaced:
+// the cluster's discovery knows their scope, and a tenant part must be
+// namespaced anyway.
+func namespacedIfUnknown(m *meta.DefaultRESTMapper, objs []*unstructured.Unstructured) {
+	for _, u := range objs {
+		gvk := u.GroupVersionKind()
+		if _, err := m.RESTMapping(gvk.GroupKind(), gvk.Version); meta.IsNoMatchError(err) {
+			m.Add(gvk, meta.RESTScopeNamespace)
+		}
 	}
 }
 

@@ -12,6 +12,7 @@ const AccountLabel = "hpc.interlink.eu/account"
 // OffloadConfigSpec holds the parameters of the AdmissionChecks with
 // controllerName interlink.eu/offload that name it. One offload controller
 // serves every such check and reads each check's OffloadConfig separately.
+// +kubebuilder:validation:XValidation:rule="has(self.executorService) || self.workers[0].matches('^[a-z0-9]([-a-z0-9]{0,38}[a-z0-9])?$')",message="without executorService the worker's name must be at most 40 lowercase letters, digits and '-': the default executorService kueue-offload-executor-<worker> is a Service name"
 type OffloadConfigSpec struct {
 	// workers names the OffloadWorkers the check may submit to. The check is
 	// Active while one of them is. A check submits to one site until a
@@ -19,6 +20,7 @@ type OffloadConfigSpec struct {
 	// +listType=set
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=1
+	// +kubebuilder:validation:items:MaxLength=253
 	Workers []string `json:"workers"`
 
 	// executorService is the name of the executor Service in every tenant
@@ -27,7 +29,7 @@ type OffloadConfigSpec struct {
 	// names the executor's ServiceAccount after it too. Default:
 	// kueue-offload-executor-<worker>, with the worker of workers, the only
 	// ServiceAccount the admission policy lets write the status of that site's
-	// OffloadRequests.
+	// OffloadRequests; the worker's name must then fit a Service name.
 	// +optional
 	ExecutorService string `json:"executorService,omitempty"`
 

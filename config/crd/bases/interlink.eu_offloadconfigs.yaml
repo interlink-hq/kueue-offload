@@ -84,7 +84,7 @@ spec:
                   names the executor's ServiceAccount after it too. Default:
                   kueue-offload-executor-<worker>, with the worker of workers, the only
                   ServiceAccount the admission policy lets write the status of that site's
-                  OffloadRequests.
+                  OffloadRequests; the worker's name must then fit a Service name.
                 type: string
               flavors:
                 additionalProperties:
@@ -514,6 +514,7 @@ spec:
                   Active while one of them is. A check submits to one site until a
                   dispatcher chooses among several, so the list holds one name.
                 items:
+                  maxLength: 253
                   type: string
                 maxItems: 1
                 minItems: 1
@@ -522,6 +523,11 @@ spec:
             required:
             - workers
             type: object
+            x-kubernetes-validations:
+            - message: 'without executorService the worker''s name must be at most
+                40 lowercase letters, digits and ''-'': the default executorService
+                kueue-offload-executor-<worker> is a Service name'
+              rule: has(self.executorService) || self.workers[0].matches('^[a-z0-9]([-a-z0-9]{0,38}[a-z0-9])?$')
           status:
             description: |-
               OffloadConfigStatus counts the memberships of the site, as its membership

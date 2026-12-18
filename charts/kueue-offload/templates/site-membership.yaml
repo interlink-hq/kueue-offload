@@ -15,12 +15,12 @@ spec:
   selector:
     matchLabels:
       app: kueue-offload-membership
-      interlink.eu/site: {{ $name }}
+      interlink.eu/site: {{ $name | quote }}
   template:
     metadata:
       labels:
         app: kueue-offload-membership
-        interlink.eu/site: {{ $name }}
+        interlink.eu/site: {{ $name | quote }}
     spec:
       serviceAccountName: kueue-offload-membership-{{ $name }}
       securityContext:

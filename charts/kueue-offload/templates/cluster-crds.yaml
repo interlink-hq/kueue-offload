@@ -4,6 +4,6 @@
 {{- fail "files/crds holds no CRD: the chart reads them from config/crd/bases" }}
 {{- end }}
 {{- range $path, $_ := $crds }}
-{{ include "kueue-offload.fileObjects" (dict "root" $ "path" $path "annotations" (dict "helm.sh/resource-policy" "keep")) }}
+{{ include "kueue-offload.fileObjects" (dict "root" $ "path" $path "annotations" (include "kueue-offload.keep" $ | fromYaml)) }}
 {{- end }}
 {{- end }}

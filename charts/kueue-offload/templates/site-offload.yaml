@@ -6,7 +6,7 @@
 apiVersion: interlink.eu/v1alpha1
 kind: OffloadWorker
 metadata:
-  name: {{ $name }}
+  name: {{ $name | quote }}
   labels:
     {{- $labels | nindent 4 }}
 spec:
@@ -16,13 +16,13 @@ spec:
 apiVersion: interlink.eu/v1alpha1
 kind: OffloadConfig
 metadata:
-  name: {{ $name }}
+  name: {{ $name | quote }}
   labels:
     {{- $labels | nindent 4 }}
   annotations:
-    helm.sh/resource-policy: keep
+    {{- include "kueue-offload.keep" $ | nindent 4 }}
 spec:
-  workers: [{{ $name }}]
+  workers: [{{ $name | quote }}]
   executorService: kueue-offload-executor-{{ $name }}
   executorPort: {{ int $s.executorPort }}
   pollInterval: {{ $s.pollInterval }}
@@ -44,7 +44,7 @@ spec:
   {{- end }}
   membership:
     slurmCluster: {{ required (printf "sites.%s.slurmCluster is required" $name) $s.slurmCluster | quote }}
-    associations: {namespace: kueue-offload-membership, name: {{ $associations }}, key: associations}
+    associations: {namespace: kueue-offload-membership, name: {{ $associations | quote }}, key: associations}
     executorTemplate: {namespace: kueue-offload-membership, name: {{ $name }}-executor-template, key: template.yaml}
     {{- if $s.tenant.offboard }}
     offboardTemplate: {namespace: kueue-offload-membership, name: {{ $name }}-executor-template, key: offboard.yaml}
@@ -56,7 +56,7 @@ spec:
       {{- toYaml . | nindent 6 }}
     {{- end }}
     {{- with $s.cohort }}
-    cohort: {{ . }}
+    cohort: {{ . | quote }}
     {{- end }}
     {{- if $s.admissionFairSharing }}
     admissionFairSharing: true
@@ -73,18 +73,18 @@ spec:
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: AdmissionCheck
 metadata:
-  name: {{ $name }}
+  name: {{ $name | quote }}
   labels:
     {{- $labels | nindent 4 }}
 spec:
   controllerName: interlink.eu/offload
-  parameters: {apiGroup: interlink.eu, kind: OffloadConfig, name: {{ $name }}}
+  parameters: {apiGroup: interlink.eu, kind: OffloadConfig, name: {{ $name | quote }}}
 {{- range $flavor, $_ := $s.flavors }}
 ---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: ResourceFlavor
 metadata:
-  name: {{ $flavor }}
+  name: {{ $flavor | quote }}
   labels:
     {{- $labels | nindent 4 }}
 {{- end }}
@@ -93,7 +93,7 @@ metadata:
 apiVersion: interlink.eu/v1alpha1
 kind: IdentityMap
 metadata:
-  name: {{ $name }}
+  name: {{ $name | quote }}
   labels:
     {{- $labels | nindent 4 }}
 spec:
@@ -115,7 +115,7 @@ metadata:
   labels:
     {{- $labels | nindent 4 }}
 spec:
-  site: {{ $name }}
+  site: {{ $name | quote }}
   account: {{ $account | quote }}
   {{- with $groups }}
   resourceGroups:

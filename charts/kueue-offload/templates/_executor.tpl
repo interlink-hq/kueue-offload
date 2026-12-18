@@ -184,7 +184,7 @@ Go text, since they are a list per tenant.
 {{- $exec = mustMergeOverwrite (dict "InterLink" (dict "URL" "http://127.0.0.1:3000")) (omit $exec "Sites") (dict "Listen" (printf ":%d" (int .site.executorPort))) }}
 {{- toYaml $exec }}
 Sites:
-  {{ .name }}:
+  {{ .name | quote }}:
     AllowedAccounts: {{ include "kueue-offload.go" "toJson .Accounts" }}
     {{- with $own }}
     {{- toYaml . | nindent 4 }}
