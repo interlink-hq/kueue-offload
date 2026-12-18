@@ -1,0 +1,109 @@
+{{- range $name, $site := .Values.sites }}
+{{- $s := include "kueue-offload.site" (dict "root" $ "name" $name "site" $site) | fromYaml }}
+{{- $sa := printf "kueue-offload-membership-%s" $name }}
+{{- $labels := include "kueue-offload.siteLabels" (dict "root" $ "name" $name) }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $sa }}
+  namespace: kueue-offload-membership
+  labels:
+    {{- $labels | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $sa }}
+  labels:
+    {{- $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kueue-offload-membership
+subjects:
+- kind: ServiceAccount
+  name: {{ $sa }}
+  namespace: kueue-offload-membership
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $sa }}
+  namespace: kueue-offload-membership
+  labels:
+    {{- $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kueue-offload-membership
+subjects:
+- kind: ServiceAccount
+  name: {{ $sa }}
+  namespace: kueue-offload-membership
+{{- with $s.membership.extraClusterRoleRules }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $sa }}-extra
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+{{- toYaml . | nindent 0 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $sa }}-extra
+  labels:
+    {{- $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $sa }}-extra
+subjects:
+- kind: ServiceAccount
+  name: {{ $sa }}
+  namespace: kueue-offload-membership
+{{- end }}
+---
+# The offload controller writes the site's virtual node, and only it: ClusterRole kueue-offload
+# grants node create, get, list and watch, and leaves patch and delete of the node and patch of
+# its status to a role by name, which RBAC cannot give before the node exists. Kept with the
+# OffloadConfig, whose node the controller keeps running.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kueue-offload-node-{{ $name }}
+  labels:
+    {{- $labels | nindent 4 }}
+  annotations:
+    {{- include "kueue-offload.keep" $ | nindent 4 }}
+rules:
+- apiGroups: [""]
+  resources: [nodes]
+  resourceNames: [{{ $name }}-vk]
+  verbs: [patch, delete]
+- apiGroups: [""]
+  resources: [nodes/status]
+  resourceNames: [{{ $name }}-vk]
+  verbs: [patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kueue-offload-node-{{ $name }}
+  labels:
+    {{- $labels | nindent 4 }}
+  annotations:
+    {{- include "kueue-offload.keep" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kueue-offload-node-{{ $name }}
+subjects:
+- kind: ServiceAccount
+  name: kueue-offload
+  namespace: kueue-offload
+{{- end }}

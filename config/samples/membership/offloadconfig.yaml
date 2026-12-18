@@ -5,7 +5,7 @@ metadata:
 spec:
   # The OffloadWorker this check submits to; the check is Active while it is.
   workers: [hpc-a]
-  executorService: kueue-offload-executor
+  executorService: kueue-offload-executor-hpc-a
   executorPort: 8000
   pollInterval: 15s
   executorLostTimeout: 10m

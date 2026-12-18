@@ -1,0 +1,132 @@
+# One chart, two kinds of release, all reading the same common values: the cluster release
+# (cluster.enabled, namespace kueue-offload) and one release per site (sites.<site>, namespace
+# kueue-offload-membership, which the cluster release creates).
+#
+# Go text such as {{ .HPCUser }} in these values is left as it is: the membership controller
+# executes the executor template, and the executor the flavor annotations. The chart never
+# evaluates values. A string with Go text in a structured value is written by toYaml, so keep
+# long or quoted scripts in tenant.files.
+
+# The offload controller, the membership controllers and the executor container of every
+# tenant pod.
+image:
+  repository: ghcr.io/interlink-hq/kueue-offload
+  # Empty: the chart's appVersion.
+  tag: ""
+
+cluster:
+  # Renders the CRDs, the offload controller and its RBAC, the admission policy, the namespace
+  # kueue-offload-membership and the ClusterRoles every site binds. One release per cluster.
+  enabled: false
+  # The ValidatingAdmissionPolicy that splits the writes to OffloadRequests between the
+  # controller and the executors. false only on an API server without admissionregistration.k8s.io/v1 policies.
+  admissionPolicy: true
+  controller:
+    resources:
+      requests: {cpu: 50m, memory: 64Mi}
+      limits: {memory: 256Mi}
+    # More flags of /offload-controller, for example --approve-kubelet-serving-csr=false.
+    extraArgs: []
+    nodeSelector: {}
+    tolerations: []
+
+# Deep-merged under every sites.<site>, so a site sets only what differs. Lists replace the
+# default, and an empty value does not clear a non-empty default.
+siteDefaults:
+  # The site's OffloadWorker: Active while a TCP connection to it succeeds. Required.
+  loginEndpoint: ""
+  # OffloadConfig fields; the CRD documents each.
+  executorPort: 8000
+  pollInterval: 15s
+  executorLostTimeout: 10m
+  # Empty: no limit.
+  maxQueueTime: ""
+  # Empty: the CRD's default.
+  retryStrategy: {}
+  nodeLabels: {}
+  # ResourceFlavor name to {annotations, maxExecutionTimeSeconds}. One ResourceFlavor per key;
+  # the names are cluster-wide, so prefix them with the site.
+  flavors: {}
+  # OffloadConfig membership fields. slurmCluster is required.
+  slurmCluster: ""
+  syncInterval: 15m
+  namespaceLabels: {}
+  # Empty: the site name.
+  cohort: ""
+  admissionFairSharing: false
+  defaultProjectQuota: []
+  queues: []
+  # Account to resourceGroups, one ProjectQuota <site>-<account> each.
+  projectQuotas: {}
+  # IdentityMap <site> entries: {kubernetesUser, namespace, hpcUser}; site is added.
+  identities: []
+  associations:
+    # The ConfigMap the chart owns and the membership controller reads. Empty: <site>-associations.
+    configMap: ""
+    # sacctmgr --parsable2 --noheader show assoc format=cluster,account,user. Leave it empty when a
+    # sync job patches the key: the chart then does not write it.
+    rows: ""
+  # The site's membership controller.
+  membership:
+    resources:
+      requests: {cpu: 50m, memory: 64Mi}
+      limits: {memory: 256Mi}
+    # More flags of /membership.
+    extraArgs: []
+    # Rules on top of ClusterRole kueue-offload-membership, for the kinds the site's parts render
+    # (for example kubeflow.org poddefaults) or roles they bind.
+    extraClusterRoleRules: []
+  # The executor objects of every tenant namespace: the chart writes the executor template, the
+  # membership controller fills in .Namespace, .HPCUser, .Accounts, .Queues and .QueuesOf per
+  # tenant (config/samples/membership/executor-template.yaml lists the data and functions).
+  tenant:
+    # Merged into executor.yaml. The chart sets Listen from executorPort and
+    # Sites.<site>.AllowedAccounts from the tenant's accounts.
+    executor: {}
+    interlink:
+      image: ghcr.io/interlink-hq/interlink/interlink:0.6.4-pre2
+      # Merged into InterLinkConfig.yaml over the API server and plugin addresses.
+      config: {}
+      envs: []
+      extraVolumeMounts: []
+      resources: {}
+    plugin:
+      image: ghcr.io/interlink-hq/interlink-sidecar-slurm/interlink-sidecar-slurm:0.6.4-pre2
+      command: []
+      args: []
+      # The plugin's configuration file, mounted at /etc/interlink/<configFile> with its path in
+      # the variable configEnv. Empty: no file.
+      config: ""
+      configFile: SlurmConfig.yaml
+      configEnv: SLURMCONFIGPATH
+      envs: []
+      extraVolumeMounts: []
+      privileged: false
+      resources: {}
+    # The site's filesystem in the plugin container: {source: <volume source>, mountPath}.
+    # Empty: none.
+    jobsVolume: {}
+    extraInitContainers: []
+    extraContainers: []
+    extraVolumes: []
+    # Raw keys of the template ConfigMap, read with {{ file "<key>" }}.
+    files: {}
+    # More per-tenant objects, each a Go template: key <name>.tpl.yaml, rendered after the
+    # skeleton's objects.
+    parts: {}
+    # Go template of the Jobs run in a namespace that left the site (membership.offboardTemplate).
+    offboard: ""
+    # Replaces the skeleton verbatim; files and parts are still written next to it.
+    template: ""
+  # More objects of the site release, rendered as they are.
+  extraObjects: []
+
+# One release per site, each with its own values file:
+#   sites:
+#     hpc-a:
+#       loginEndpoint: login.hpc-a.example:22
+#       slurmCluster: hpc-a
+#       flavors:
+#         hpc-a-gpu:
+#           annotations: {slurm-job.vk.io/flags: "--account={{.Account}} --partition=gpu"}
+sites: {}

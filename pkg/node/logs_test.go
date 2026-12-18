@@ -36,7 +36,7 @@ var (
 func testConfig() *v1alpha1.OffloadConfig {
 	return &v1alpha1.OffloadConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: "hpc-a", UID: "uid-cfg"},
-		Spec:       v1alpha1.OffloadConfigSpec{Workers: []string{"hpc-a"}, ExecutorService: "kueue-offload-executor", ExecutorPort: 8000},
+		Spec:       v1alpha1.OffloadConfigSpec{Workers: []string{"hpc-a"}, ExecutorService: "kueue-offload-executor-hpc-a", ExecutorPort: 8000},
 	}
 }
 
@@ -140,12 +140,12 @@ func TestLogsErrors(t *testing.T) {
 // namespace that names this namespace's Workload is not that Workload's.
 func TestLogsFromTheNamespaceExecutor(t *testing.T) {
 	p := &Provider{}
-	if got := p.baseURL(testConfig(), "bob"); got != "http://kueue-offload-executor.bob.svc:8000" {
+	if got := p.baseURL(testConfig(), "bob"); got != "http://kueue-offload-executor-hpc-a.bob.svc:8000" {
 		t.Errorf("executor URL %s", got)
 	}
 	cfg := testConfig()
 	cfg.Spec.ExecutorService, cfg.Spec.ExecutorPort = "", 0
-	if got := p.baseURL(cfg, testNS); got != "http://kueue-offload-executor."+testNS+".svc:8000" {
+	if got := p.baseURL(cfg, testNS); got != "http://kueue-offload-executor-hpc-a."+testNS+".svc:8000" {
 		t.Errorf("executor URL by default %s", got)
 	}
 	cfg.Spec.ExecutorService, cfg.Spec.ExecutorPort = "executor-b", 9000

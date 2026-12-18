@@ -1,0 +1,6 @@
+# files/ links into config/, which also holds the kustomize setup
+kustomization.yaml
+.DS_Store
+*.swp
+*.bak
+*.tmp

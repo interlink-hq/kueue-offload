@@ -19,7 +19,7 @@ metadata:
   name: hpc-a
 spec:
   workers: [hpc-a]
-  executorService: kueue-offload-executor
+  executorService: kueue-offload-executor-hpc-a
   executorPort: 8000
   pollInterval: 5s
   executorLostTimeout: 10m
@@ -64,4 +64,4 @@ kind: OffloadWorker
 metadata:
   name: hpc-a
 spec:
-  loginEndpoint: kueue-offload-executor.team-a.svc:8000
+  loginEndpoint: kueue-offload-executor-hpc-a.team-a.svc:8000

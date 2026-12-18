@@ -137,7 +137,7 @@ func resolveSite(sc *v1alpha1.OffloadConfig) (site, error) {
 		check:           m.AdmissionCheck,
 		queuePrefix:     sc.Name + "-",
 		interval:        15 * time.Minute,
-		executorService: sc.Spec.ExecutorService,
+		executorService: sc.ExecutorServiceName(),
 		executorPort:    sc.Spec.ExecutorPort,
 		executorImage:   m.ExecutorImage,
 		associations:    m.Associations,
@@ -160,9 +160,6 @@ func resolveSite(sc *v1alpha1.OffloadConfig) (site, error) {
 	}
 	if d := m.SyncInterval; d != nil && d.Duration > 0 {
 		s.interval = d.Duration
-	}
-	if s.executorService == "" {
-		s.executorService = "kueue-offload-executor"
 	}
 	if s.executorPort == 0 {
 		s.executorPort = 8000

@@ -19,9 +19,9 @@
 # user or the site, never by the controller.
 #
 # The ServiceAccount is named after .ExecutorService. The admission policy of
-# config/admission lets only kueue-offload-executor, the default, write the status
-# of the namespace's OffloadRequests: a site that sets another executorService
-# edits the policy's executor variable too.
+# config/admission lets only kueue-offload-executor-<site>, the default, write the
+# status of the site's OffloadRequests in the namespace, so the executor of a site
+# that sets another executorService cannot.
 apiVersion: v1
 kind: ConfigMap
 metadata:

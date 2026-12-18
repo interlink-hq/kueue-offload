@@ -1,0 +1,59 @@
+{{- range $name, $site := .Values.sites }}
+{{- $s := include "kueue-offload.site" (dict "root" $ "name" $name "site" $site) | fromYaml }}
+{{- $m := $s.membership }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kueue-offload-membership-{{ $name }}
+  namespace: kueue-offload-membership
+  labels:
+    app: kueue-offload-membership
+    {{- include "kueue-offload.siteLabels" (dict "root" $ "name" $name) | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kueue-offload-membership
+      interlink.eu/site: {{ $name | quote }}
+  template:
+    metadata:
+      labels:
+        app: kueue-offload-membership
+        interlink.eu/site: {{ $name | quote }}
+    spec:
+      serviceAccountName: kueue-offload-membership-{{ $name }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: membership
+        image: {{ include "kueue-offload.image" $ }}
+        command: [/membership]
+        args:
+        - --site={{ $name }}
+        - --namespace=kueue-offload-membership
+        - --metrics-bind-address=:8080
+        - --health-probe-bind-address=:8081
+        - --leader-elect
+        {{- with $m.extraArgs }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        ports:
+        - {name: metrics, containerPort: 8080}
+        - {name: probes, containerPort: 8081}
+        livenessProbe:
+          httpGet: {path: /healthz, port: probes}
+        readinessProbe:
+          httpGet: {path: /readyz, port: probes}
+        {{- with $m.resources }}
+        resources:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+{{- end }}

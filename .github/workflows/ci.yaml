@@ -26,3 +26,18 @@ jobs:
           for dir in config/default config/membership config/samples/membership; do
             kubectl kustomize "$dir" > /dev/null
           done
+
+  chart:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: azure/setup-helm@v4
+        with:
+          version: v4.1.1
+      # helm lint and helm template with each ci/ values file, then every executor template rendered
+      # by the membership controller's own code
+      - name: chart
+        run: make chart-test

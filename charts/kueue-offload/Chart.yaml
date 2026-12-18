@@ -1,0 +1,10 @@
+apiVersion: v2
+name: kueue-offload
+description: Kueue admission check that offloads workloads to HPC sites through interLink
+type: application
+# The release job sets both to the tag.
+version: 0.0.0-dev
+appVersion: latest
+home: https://github.com/interlink-hq/kueue-offload
+sources:
+- https://github.com/interlink-hq/kueue-offload

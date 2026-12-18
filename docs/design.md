@@ -468,13 +468,15 @@ there RBAC alone guards the kind.
 | create a request | the controller's ServiceAccount (`kueue-offload` in `kueue-offload`) |
 | its `spec`, its label `offload.interlink.eu/site` | the controller |
 | add or remove the finalizer `offload.interlink.eu/attempt` | the controller |
-| its `status` | the ServiceAccount `kueue-offload-executor` of the request's own namespace |
+| its `status` | the ServiceAccount `kueue-offload-executor-<site>` of the request's own namespace, `<site>` being its label `offload.interlink.eu/site` |
 | add or remove the finalizer `offload.interlink.eu/executor` | that same executor |
 
 Other metadata stays open, so the garbage collector can drop an owner reference. Deletion is not
 matched. To release a request whose executor is gone for good, an administrator deletes the
-binding, removes the finalizer and applies the binding again. The executor's ServiceAccount name is the one the executor template renders, after
-`executorService`; a site that renders another name edits the policy's `executor` variable.
+binding, removes the finalizer and applies the binding again. The executor template names the
+ServiceAccount after `executorService`, whose default is `kueue-offload-executor-<worker>` with
+the OffloadConfig's worker, the value of that label. So an executor writes only its own site's
+requests, and the policy names no site.
 `pkg/offload/policy_test.go` compiles the policy with Kubernetes 1.30's CEL environment and runs
 each rule.
 
@@ -1244,6 +1246,5 @@ the namespace, with an Event and the annotation `hpc.interlink.eu/<site>-executo
 credentials`.
 
 A namespace may be a member of several sites. Each site's executor template names its objects
-after the OffloadConfig's `executorService` (template data `.ExecutorService`, `.ExecutorPort`), so
-the executors of two sites live side by side: give each OffloadConfig its own `executorService`, and
-let the admission policy's `executor` variable accept each.
+after the OffloadConfig's `executorService` (template data `.ExecutorService`, `.ExecutorPort`),
+`kueue-offload-executor-<worker>` by default, so the executors of two sites live side by side.

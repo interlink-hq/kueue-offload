@@ -35,6 +35,8 @@ import (
 const (
 	testSite = "hpc-a"
 	ownNS    = "kueue-offload-membership"
+	// testExecutor is testSite's default executorService.
+	testExecutor = "kueue-offload-executor-hpc-a"
 )
 
 // fixture: alice in proj42 and proj99, bob in proj42, carol has no identity,
@@ -60,7 +62,7 @@ func testScheme(t *testing.T) *runtime.Scheme {
 
 // testMapper knows which kinds are cluster scoped, as discovery would. The
 // fake client's default mapper calls every kind namespaced.
-func testMapper(s *runtime.Scheme) meta.RESTMapper {
+func testMapper(s *runtime.Scheme) *meta.DefaultRESTMapper {
 	root := map[schema.GroupKind]bool{
 		{Kind: "Namespace"}: true, {Kind: "Node"}: true, {Kind: "PersistentVolume"}: true,
 		{Group: rbacv1.GroupName, Kind: "ClusterRole"}: true, {Group: rbacv1.GroupName, Kind: "ClusterRoleBinding"}: true,
@@ -320,7 +322,7 @@ func (e *env) clusterQueues() map[string]kueue.ClusterQueue {
 func (e *env) executorConfigMap(ns string) *corev1.ConfigMap {
 	e.t.Helper()
 	cm := &corev1.ConfigMap{}
-	if !e.get(types.NamespacedName{Namespace: ns, Name: "kueue-offload-executor"}, cm) {
+	if !e.get(types.NamespacedName{Namespace: ns, Name: testExecutor}, cm) {
 		return nil
 	}
 	return cm
@@ -339,7 +341,7 @@ func (e *env) setAssociations(text string) {
 func (e *env) setDeploymentAvailable(ns string, ok bool) {
 	e.t.Helper()
 	d := &appsv1.Deployment{}
-	if !e.get(types.NamespacedName{Namespace: ns, Name: "kueue-offload-executor"}, d) {
+	if !e.get(types.NamespacedName{Namespace: ns, Name: testExecutor}, d) {
 		e.t.Fatalf("executor Deployment missing in %s", ns)
 	}
 	st := corev1.ConditionFalse

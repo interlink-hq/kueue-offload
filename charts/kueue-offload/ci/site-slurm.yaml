@@ -1,0 +1,130 @@
+# A Slurm site reached over ssh, the objects of config/samples/membership as values; files,
+# parts, offboard and the extra rule at the end go beyond the sample.
+sites:
+  hpc-a:
+    loginEndpoint: login.hpc-a.example.org:22
+    slurmCluster: hpc-a
+    retryStrategy: {backoffLimitCount: 3, backoffBaseSeconds: 60, backoffMaxSeconds: 1800}
+    flavors:
+      hpc-a-gpu:
+        annotations:
+          slurm-job.vk.io/flags: "--account={{.Account}} --partition=gpu{{with .MaxExecMinutes}} --time={{.}}{{end}}"
+      hpc-a-cpu:
+        annotations:
+          slurm-job.vk.io/flags: "--account={{.Account}} --partition=cpu{{with .MaxExecMinutes}} --time={{.}}{{end}}"
+    defaultProjectQuota:
+    - coveredResources: [cpu, memory, nvidia.com/gpu]
+      flavors:
+      - name: hpc-a-gpu
+        resources:
+        - {name: cpu, nominalQuota: 64}
+        - {name: memory, nominalQuota: 512Gi}
+        - {name: nvidia.com/gpu, nominalQuota: 8}
+    projectQuotas:
+      proj42:
+      - coveredResources: [cpu, memory, nvidia.com/gpu]
+        flavors:
+        - name: hpc-a-gpu
+          resources:
+          - {name: cpu, nominalQuota: 512}
+          - {name: memory, nominalQuota: 4Ti}
+          - {name: nvidia.com/gpu, nominalQuota: 64}
+    identities:
+    - {kubernetesUser: alice, hpcUser: alice}
+    - {kubernetesUser: bob@example.org, namespace: bob, hpcUser: bob}
+    associations:
+      rows: |
+        hpc-a|proj42|
+        hpc-a|proj42|alice
+        hpc-a|proj42|bob
+        hpc-a|proj99|
+        hpc-a|proj99|alice
+    membership:
+      extraClusterRoleRules:
+      - {apiGroups: [kubeflow.org], resources: [poddefaults], verbs: [create, patch, deletecollection]}
+    tenant:
+      executor:
+        Executor:
+          PollInterval: 15s
+        Shadow:
+          Enabled: true
+          Image: ghcr.io/interlink-hq/interlink/ssh-tunnel:0.6.4-pre2
+          LoginHost: login.hpc-a.example.org
+          User: "{{ .HPCUser }}"
+          Port: 22
+          KeySecret: hpc-a-tunnel-key
+          KeySecretKey: ssh-privatekey
+          KnownHostsConfigMap: hpc-a-known-hosts
+          NodeHostKeys: verify
+          ForwardTarget: node
+          ForwardMode: portforward
+      plugin:
+        config: |
+          SidecarPort: "4000"
+          DataRootFolder: /scratch/{{ .HPCUser }}/interlink/
+          SocketDirRoot: /scratch/{{ .HPCUser }}/interlink/sockets
+          SbatchPath: /usr/local/bin/ssh-shim sbatch
+          SqueuePath: /usr/local/bin/ssh-shim squeue
+          ScancelPath: /usr/local/bin/ssh-shim scancel
+          ContainerRuntime: singularity
+          GangSchedulingEnabled: true
+        # The ssh shims read the site from the environment.
+        envs:
+        - {name: REMOTE_USER, value: "{{ .HPCUser }}"}
+        - {name: REMOTE_LOGIN, value: login.hpc-a.example.org}
+        - {name: REMOTE_PORT, value: "22"}
+        - {name: SSH_KEY, value: /etc/interlink/keys/hpc-a/ssh-privatekey}
+        extraVolumeMounts:
+        - {name: submit-key, mountPath: /etc/interlink/keys/hpc-a, readOnly: true}
+      # Secrets and the claim are the user's or the site's, never the chart's.
+      extraVolumes:
+      - name: submit-key
+        secret: {secretName: hpc-a-submit-key, defaultMode: 0400}
+      jobsVolume:
+        source: {persistentVolumeClaim: {claimName: hpc-a-jobs}}
+        mountPath: "/scratch/{{ .HPCUser }}/interlink"
+      files:
+        known_hosts: |
+          login.hpc-a.example.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleHostKeyOnly
+      parts:
+        known-hosts: |
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: hpc-a-known-hosts
+          data:
+            known_hosts: {{ file "known_hosts" | toJson }}
+        poddefault: |
+          apiVersion: kubeflow.org/v1alpha1
+          kind: PodDefault
+          metadata:
+            name: offload-hpc-a
+          spec:
+            desc: Offload to hpc-a
+            selector:
+              matchLabels: {offload-hpc-a: "true"}
+            labels:
+              kueue.x-k8s.io/queue-name: {{ printf "hpc-a-%s" (index .Accounts 0) | quote }}
+      offboard: |
+        apiVersion: batch/v1
+        kind: Job
+        metadata:
+          name: hpc-a-offboard
+        spec:
+          backoffLimit: 2
+          template:
+            spec:
+              restartPolicy: Never
+              containers:
+              - name: cleanup
+                image: {{ file "plugin-image" }}
+                command: [/usr/local/bin/ssh-shim, rm, -rf, "/scratch/{{ .HPCUser }}/interlink/{{ .Namespace }}"]
+                env:
+                - {name: REMOTE_USER, value: {{ quote .HPCUser }}}
+                - {name: REMOTE_LOGIN, value: login.hpc-a.example.org}
+                - {name: SSH_KEY, value: /etc/interlink/keys/hpc-a/ssh-privatekey}
+                volumeMounts:
+                - {name: submit-key, mountPath: /etc/interlink/keys/hpc-a, readOnly: true}
+              volumes:
+              - name: submit-key
+                secret: {secretName: hpc-a-submit-key, defaultMode: 0400}

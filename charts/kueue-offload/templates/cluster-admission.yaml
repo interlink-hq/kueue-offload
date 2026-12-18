@@ -1,0 +1,3 @@
+{{- if and .Values.cluster.enabled .Values.cluster.admissionPolicy }}
+{{ include "kueue-offload.fileObjects" (dict "root" $ "path" "files/admission/offloadrequest-policy.yaml") }}
+{{- end }}

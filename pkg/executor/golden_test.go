@@ -122,7 +122,7 @@ func TestSampleExecutorConfigLoads(t *testing.T) {
 	}
 	var out bytes.Buffer
 	if err := tmpl.Execute(&out, membership.TemplateData{Namespace: executorNS, Site: executorSite, HPCUser: "alice",
-		Accounts: []string{executorAccount, "proj99"}, Image: "registry.example.org/kueue-offload:test", ExecutorService: "kueue-offload-executor", ExecutorPort: 8000}); err != nil {
+		Accounts: []string{executorAccount, "proj99"}, Image: "registry.example.org/kueue-offload:test", ExecutorService: v1alpha1.ExecutorServicePrefix + executorSite, ExecutorPort: 8000}); err != nil {
 		t.Fatal(err)
 	}
 	var config string

@@ -336,7 +336,7 @@ func TestLocalQueuePerQueue(t *testing.T) {
 func TestTemplateGetsQueues(t *testing.T) {
 	sc := queueConfig()
 	slices.Reverse(sc.Spec.Membership.Queues)
-	e := queueEnv(t, sc, templateConfigMap("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: kueue-offload-executor\ndata:\n"+
+	e := queueEnv(t, sc, templateConfigMap("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: kueue-offload-executor-hpc-a\ndata:\n"+
 		"  queues: {{ join \",\" .Queues | quote }}\n"+
 		"  localQueues: \"{{ range $a := .Accounts }}{{ range $.Queues }}{{ $.Site }}-{{ $a }}-{{ . }} {{ end }}{{ end }}\"\n"))
 	e.sync()
@@ -359,7 +359,7 @@ func TestTemplateGetsQueues(t *testing.T) {
 // references: <site>-<account> per account, <site>-<account>-<queue> per queue
 // of .QueuesOf.
 func queuesOfTemplate() *corev1.ConfigMap {
-	return templateConfigMap("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: kueue-offload-executor\ndata:\n" +
+	return templateConfigMap("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: kueue-offload-executor-hpc-a\ndata:\n" +
 		"  queues: {{ join \",\" .Queues | quote }}\n" +
 		"  queuesOf: {{ toJson .QueuesOf | quote }}\n" +
 		"  names: \"{{ range $a := .Accounts }}{{ $a }}={{ $.Site }}-{{ $a }} " +
@@ -665,7 +665,7 @@ func TestCohortAndClusterQueueShareAName(t *testing.T) {
 func TestQueueNameTooLongSkipsTheQueue(t *testing.T) {
 	long := "long" + strings.Repeat("q", 46) // hpc-a-proj42-<long> is 63 characters
 	e := queueEnv(t, assocConfigMap(fixture+"hpc-a|proj4242|bob\n"),
-		templateConfigMap("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: kueue-offload-executor\ndata:\n"+
+		templateConfigMap("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: kueue-offload-executor-hpc-a\ndata:\n"+
 			"  queuesOf: {{ toJson .QueuesOf | quote }}\n"))
 	e.sync()
 	e.setConfig(func(m *v1alpha1.Membership) {
@@ -1007,7 +1007,7 @@ func TestObjectsNoLongerRenderedDeleted(t *testing.T) {
 	const text = `apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: kueue-offload-executor
+  name: kueue-offload-executor-hpc-a
 data: {user: {{ quote .HPCUser }}}
 {{- range $a := .Accounts }}{{ range $.Queues }}
 ---
